@@ -90,3 +90,42 @@ test("watchActiveWindow cleanup stops polling immediately", async () => {
   await delay(30);
   assert.equal(reads, 0);
 });
+
+test("only a visible new launch may auto-listen, in either load order", () => {
+  const { LaunchVoice } = require("../app/voice-lifecycle");
+  for (const parts of [
+    ["window", "renderer"],
+    ["renderer", "window"],
+  ]) {
+    let attempts = 0;
+    const launch = new LaunchVoice({
+      visible: () => true,
+      enabled: () => true,
+      start: () => attempts++,
+    });
+    launch.ready(parts[0]);
+    assert.equal(attempts, 0);
+    launch.ready(parts[1]);
+    assert.equal(attempts, 1);
+    launch.ready("renderer");
+    launch.ready("window");
+    assert.equal(attempts, 1);
+  }
+});
+test("Stop, Hide and revoked opt-in block voice on late renderer readiness", () => {
+  const { LaunchVoice } = require("../app/voice-lifecycle");
+  for (const reason of ["stop", "hidden", "off"]) {
+    let visible = reason !== "hidden",
+      enabled = reason !== "off";
+    const launch = new LaunchVoice({
+      visible: () => visible,
+      enabled: () => enabled,
+      start: () => assert.fail("unexpected recording"),
+    });
+    launch.ready("window");
+    if (reason === "stop") launch.cancel();
+    launch.ready("renderer");
+    visible = enabled = true;
+    launch.ready("renderer");
+  }
+});

@@ -71,7 +71,7 @@ Focus a scratch document before testing. Commands use the active application's k
 
 ## Gamepads and pointer drift
 
-If Opensky says “Paused · You took control” while your hands are off the stick, open **Settings → Preferences → Pointer tolerance**. Changes apply immediately, even if you skipped connection setup. This setting is available in [Opensky 0.7.0](../README.md#download) on all three desktops.
+If Opensky says “Paused · You took control” while your hands are off the stick, open **Settings → General → Advanced → Pointer tolerance**. Changes apply immediately, even if you skipped connection setup. This setting is available in [Opensky 0.7.0](../README.md#download) on all three desktops.
 
 | Setting | When to use it |
 | --- | --- |
@@ -103,12 +103,12 @@ With **Language** set to Automatic or Chinese, try **指出静音按钮** for a 
 - **Windows** uses the built-in Windows PowerShell and UI Automation. Restricted systems, elevated windows and slow applications can prevent a match.
 - **Linux** uses AT-SPI on X11 at normal display scaling. It needs system Python 3 with the D-Bus and Xlib modules. On Debian or Ubuntu the packages are `python3-dbus` and `python3-xlib`. Hyprland keeps the existing screenshot and pointer path.
 
-When the model clicks the center of a supported button in the active window, Opensky asks for approval and can then invoke the button directly. The pointer stays where you left it. Changing windows or moving a control can cancel the action. This does not let Opensky drive an unrelated app in the background.
+When the model selects a supported button, OpenSky can activate the original native control. A pointer click requires a second visual check after travel. Target changes, user input and Stop can cancel pending commands. No confirmation window appears. An uncertain native activation never triggers a fallback click.
 
-### Reviewing an action
+### Stopping a task
 
-If a review appears, check the proposed input and the active app. **Allow once** applies to that action alone. The keyboard shortcut on the panel works only while it is visible. **Cancel**, **Stop** or waiting for the panel to close cancels the proposed action. On desktops that support global shortcuts, **Esc** cancels too. After an uncertain native button press, Opensky stops to avoid clicking twice.
+Press **Stop** in the panel or tray. Outside the text field, two Esc presses within one second or ⌘⇧. also stop the task where global shortcuts are available. Escape in the field clears a draft first. To clear marks, hover and click the close control or type `clear annotations`, `убери метки` or `wis alle markeringen`.
 
 After an input that should affect the screen, Opensky checks for a visible response. If the screen stays the same it samples again, skips dependent steps and asks the model to inspect the new image. A changed image alone cannot prove that a payment, save or other operation succeeded. Check the result in the app.
 
-**Share control names with the model** in **Settings → Preferences** is optional. It can help distinguish similar targets. Check [what gets shared](../SECURITY.md#active-window-controls) before turning it on.
+**Share control names with the model** in **Settings → General → Advanced** is optional. It can help distinguish similar targets. Check [what gets shared](../SECURITY.md#active-window-controls) before turning it on.

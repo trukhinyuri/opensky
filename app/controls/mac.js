@@ -306,7 +306,11 @@ function createAdapter(lib) {
           return false;
         // Preserve identity across a fresh snapshot, but never replay an
         // activation, including when the application fails to acknowledge it.
-        if (press) saved.used = true;
+        if (press) {
+          saved.used = true;
+          if (target.beforePress && !target.beforePress()) return false;
+          if (!stillFocused()) return false;
+        }
         check();
         return !press || perform(el, action) === 0;
       }

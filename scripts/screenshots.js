@@ -68,6 +68,8 @@ app
       w.webContents.getURL().endsWith("bar.html"),
     );
     const run = (code) => bar.webContents.executeJavaScript(code);
+    // capturePage returns only the renderer layer. Use its portable material.
+    await run('document.documentElement.classList.remove("native")');
     async function shot(name, code) {
       await run(code);
       await wait(300);
@@ -111,10 +113,6 @@ app
     await shot("minicpm", '$("provider").value="minicpm";loadProvider()');
     nativeTheme.themeSource = "light";
     await shot("preferences", '$("tabOptions").click()');
-    const bounds = await run(
-      'const b=$("slow").getBoundingClientRect();[b.left,b.top,b.right,b.bottom].map(x=>x*devicePixelRatio)',
-    );
-    console.log("Checkbox bounds in pixels", bounds);
     await shot(
       "command",
       'closeSettings();displayModel("chatgpt","gpt-6.3-astra");input.value="When’s my design review?";refresh();input.blur()',

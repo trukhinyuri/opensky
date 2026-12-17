@@ -13,3 +13,6 @@ dist/
 *.key
 coverage/
 preferences.json
+
+# Bazel output links
+/bazel-*

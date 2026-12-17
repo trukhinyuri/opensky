@@ -32,16 +32,16 @@ test("Chinese UI honors the script before the region and survives a second looku
 
 test("Chinese privacy and review prompts preserve recipients, consent and diagnostics", () => {
   const notice =
-    "Opening Opensky will stream your mic and primary screen to {provider} until you stop. API charges may apply.";
+    "Opening Opensky will stream your mic and selected screen to {provider} until you stop. API charges may apply.";
   for (const [locale, privacy, allow] of [
     [
       "zh-Hans",
-      /麦克风音频和主屏幕画面.*OpenRouter 和 Google.*直到你停止监听.*API 费用/,
+      /麦克风音频和所选屏幕画面.*OpenRouter 和 Google.*直到你停止监听.*API 费用/,
       "仅允许一次",
     ],
     [
       "zh-Hant",
-      /麥克風音訊和主螢幕畫面.*OpenRouter 和 Google.*直到你停止聆聽.*API 費用/,
+      /麥克風音訊和所選螢幕畫面.*OpenRouter 和 Google.*直到你停止聆聽.*API 費用/,
       "僅允許一次",
     ],
   ]) {
@@ -64,13 +64,13 @@ test("Chinese privacy and review prompts preserve recipients, consent and diagno
 
 test("provider notices preserve dynamic values and privacy details", () => {
   const notice =
-    "Opening Opensky will stream your mic and primary screen to {provider} until you stop. API charges may apply.";
+    "Opening Opensky will stream your mic and selected screen to {provider} until you stop. API charges may apply.";
   assert.equal(
     translate("en", notice, { provider: "Google" }),
-    "Opening Opensky will stream your mic and primary screen to Google until you stop. API charges may apply.",
+    "Opening Opensky will stream your mic and selected screen to Google until you stop. API charges may apply.",
   );
   const ko = translate("ko", notice, { provider: "OpenRouter와 Google" });
-  assert.match(ko, /중지할 때까지 마이크 음성과 주 화면/);
+  assert.match(ko, /중지할 때까지 마이크 음성과 선택한 화면/);
   assert.match(ko, /OpenRouter와 Google/);
   assert.match(ko, /API 요금/);
 });

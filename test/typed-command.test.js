@@ -38,7 +38,7 @@ test("a late typed command failure cannot stop its replacement", async (t) => {
     app: { requestSingleInstanceLock: () => false, quit() {}, on() {} },
     globalShortcut: { isRegistered: () => true },
   });
-  stub("../app/updates", { Updates: class {} });
+  stub("../app/channels", { barChannels: (ipc) => ipc });
   stub("../app/native", {});
   stub("../app/linux", { linux: () => ({}) });
   stub("../app/controls/platform", { platformAccess: () => ({ close() {} }) });

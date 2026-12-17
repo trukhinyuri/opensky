@@ -271,3 +271,65 @@ test("macOS limits traversal and never presses non-buttons", (t) => {
   assert.equal(ax.press(request), false);
   assert.deepEqual(ax.performed, []);
 });
+
+test("macOS rechecks takeover and focus immediately before AXPress", (t) => {
+  for (const change of ["keyboard", "other app", "allow"]) {
+    const ax = fixture(t);
+    const request = target(ax);
+    let checked = 0;
+    const active = ax.press({
+      ...request,
+      beforePress: () => {
+        checked++;
+        if (change === "other app") ax.app.AXFrontmost = false;
+        return change !== "keyboard";
+      },
+    });
+    assert.equal(checked, 1);
+    assert.equal(active, change === "allow");
+    assert.equal(ax.performed.length, change === "allow" ? 1 : 0);
+  }
+});
+
+test("the macOS worker bridge fails closed on Stop or a takeover during its final check", async (t) => {
+  const { Worker } = require("node:worker_threads");
+  const { Access, macAdapter } = require("../app/controls/platform");
+  // Use the real worker transport and completion signalling with a synthetic
+  // adapter. No native engine loads and no event is sent to an application.
+  let delivered = 0;
+  class TestWorker extends Worker {
+    constructor(file, options) {
+      const nativePath = require.resolve("../app/controls/mac");
+      super(
+        `
+        require.cache[${JSON.stringify(nativePath)}] = {loaded:true,exports:{
+          snapshot:()=>({window:"one",controls:[]}),
+          press:({beforePress,signal})=>beforePress()&&!signal.aborted,
+        }};
+        require(${JSON.stringify(file)});
+      `,
+        { ...options, eval: true },
+      );
+      this.on("message", (m) => {
+        if (m === true) delivered++;
+      });
+    }
+  }
+  for (const outcome of ["cancel", "takeover", "valid"]) {
+    const access = new Access(macAdapter(TestWorker), 2000);
+    t.after(() => access.close());
+    assert.equal((await access.run("snapshot")).window, "one");
+    let checked = 0;
+    const pressed = await access.run("press", {
+      check: async () => {
+        checked++;
+        if (outcome === "cancel") access.close();
+        if (outcome === "takeover") throw Error("stale");
+      },
+    });
+    assert.equal(checked, 1);
+    assert.equal(!!pressed, outcome === "valid");
+    access.close();
+  }
+  assert.equal(delivered, 1);
+});

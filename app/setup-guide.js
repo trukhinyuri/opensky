@@ -17,7 +17,9 @@ $("guideBack").onclick = () => {
   tabs("Connection");
   $("chooseSetup").focus();
 };
-$("guideDocs").onclick = () => $("localGuide").click();
+$("guideDocs").onclick = () => {
+  $("guidePrivacy").textContent = $("localHelp").textContent;
+};
 function keyAvailable(id) {
   const cred = prefs.credentials[id];
   if (selected() === id && !cred.env)
@@ -47,13 +49,10 @@ async function suggest(route, choice) {
   $("guideDocs").hidden = $("guideRefresh").hidden = live;
   $("guideModel").textContent = tr("Checking your setup…");
   $("guideInstall").hidden = true;
-  $("guideStatus").textContent =
-    $("guideSpeed").textContent =
-    $("guidePrivacy").textContent =
-      "";
+  $("guideStatus").textContent = $("guidePrivacy").textContent = "";
   warning();
   if (!choice) $("guideTitle").focus();
-  let id, model, speech, speed, privacy;
+  let id, model, speech, privacy;
   const notes = [];
   try {
     if (live) {
@@ -67,10 +66,6 @@ async function suggest(route, choice) {
             }),
       );
       privacy = tr(descriptions[id]);
-      speed =
-        id === "gemini"
-          ? tr("1.31 s to request a label in our changing-screen test.")
-          : tr("1.16 s to request a label in our changing-screen test.");
     } else {
       if (chat) {
         id = "chatgpt";
@@ -119,14 +114,6 @@ async function suggest(route, choice) {
             ? tr("Whisper ready")
             : tr("Text only until you start local Whisper and refresh."),
         );
-      speed =
-        model === "qwen3-vl:2b-instruct"
-          ? tr(
-              "1.14 s to point at a control in our screenshot test. Built-in commands skip the vision model.",
-            )
-          : tr(
-              "With Whisper, a local scroll took 266 ms in our Mac test. Visual tasks take longer.",
-            );
     }
     if (ticket !== guideTicket || page !== "Guide" || $("settings").hidden)
       return;
@@ -136,7 +123,6 @@ async function suggest(route, choice) {
     $("guideStatus").textContent = notes.join(" ");
     $("guideInstall").hidden = !!model || id !== "ollama";
     $("guidePrivacy").textContent = privacy;
-    $("guideSpeed").textContent = speed;
     $("useSetup").disabled = false;
   } catch (e) {
     if (ticket === guideTicket && page === "Guide") {

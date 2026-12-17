@@ -1,0 +1,4 @@
+module(name = "platforms")
+
+detect_host = use_repo_rule("//host:detect.bzl", "detect_host")
+detect_host(name = "current_host")

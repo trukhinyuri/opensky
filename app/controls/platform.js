@@ -1,6 +1,6 @@
 const { Worker } = require("node:worker_threads");
 
-function macAdapter() {
+function macAdapter(WorkerClass = Worker) {
   let worker;
   function close() {
     const old = worker;
@@ -14,7 +14,7 @@ function macAdapter() {
   function invoke(method, { signal, check, ...target }) {
     if (signal.aborted || (!worker && method !== "snapshot")) return null;
     if (!worker) {
-      worker = new Worker(require.resolve("./worker"), {
+      worker = new WorkerClass(require.resolve("./worker"), {
         env: {},
         stdout: true,
         stderr: true,
@@ -26,20 +26,37 @@ function macAdapter() {
       worker.on("error", reset).once("exit", reset);
     }
     const current = worker;
-    const aborted = new Int32Array(new SharedArrayBuffer(4));
+    const aborted = new Int32Array(new SharedArrayBuffer(8));
     return new Promise((resolve) => {
       const finish = (value) => {
-        current.off("message", finish).off("error", abort).off("exit", abort);
+        current.off("message", receive).off("error", abort).off("exit", abort);
         signal.removeEventListener("abort", abort);
         resolve(value);
       };
       const abort = () => {
         Atomics.store(aborted, 0, 1);
+        Atomics.store(aborted, 1, -1);
+        Atomics.notify(aborted, 1);
         if (current === worker) close();
         finish(null);
       };
+      const receive = async (value) => {
+        if (method !== "press" || value !== "beforePress") return finish(value);
+        // AX validation runs in a worker. Ask the main process to recheck
+        // user input *after* that validation, before the irreversible call.
+        try {
+          if (!check || signal.aborted || current !== worker)
+            throw Error("Cancelled");
+          await check();
+          if (signal.aborted || current !== worker) return;
+          Atomics.compareExchange(aborted, 1, 0, 1);
+          Atomics.notify(aborted, 1);
+        } catch {
+          abort();
+        }
+      };
       signal.addEventListener("abort", abort, { once: true });
-      current.once("message", finish).once("error", abort).once("exit", abort);
+      current.on("message", receive).once("error", abort).once("exit", abort);
       current.postMessage({ method, target, aborted });
     });
   }
@@ -95,4 +112,4 @@ function platformAccess() {
       return new Access(null);
   }
 }
-module.exports = { Access, platformAccess };
+module.exports = { Access, platformAccess, macAdapter };

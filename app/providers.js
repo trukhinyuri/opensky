@@ -1,3 +1,4 @@
+const { actionSpeed } = require("./preferences");
 const { languageCode } = require("./languages");
 const { localModel, studioId } = require("./local-services");
 const { normalizeBaseUrl } = require("./gateway-url");
@@ -120,7 +121,9 @@ function saveConfig(config, prefs, storage, env = process.env) {
     ...config,
     provider: id,
     models: { ...config.models, [id]: model },
-    slow: !!prefs.slow,
+    actionSpeed: actionSpeed(
+      prefs.actionSpeed || typeof prefs.slow === "boolean" ? prefs : config,
+    ),
     shareControls: id !== "minicpm" && prefs.shareControls === true,
     localVoice:
       id === "chatgpt" && typeof prefs.localVoice === "boolean"
@@ -137,6 +140,7 @@ function saveConfig(config, prefs, storage, env = process.env) {
     onboarded: true,
     autoListen: !!prefs.autoListen,
   };
+  next.slow = next.actionSpeed === "deliberate";
   if (id === "custom") {
     next.customBaseUrl = normalizeBaseUrl(prefs.baseUrl);
     if (config.customBaseUrl !== next.customBaseUrl) {

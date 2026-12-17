@@ -1,3 +1,6 @@
+> **Local macOS build · 0.8.0**
+> Use `bazel build //:opensky`, `bazel test //...` and `bazel run //:opensky`. See [the macOS guide](docs/macos-build.md) for IntelliJ IDEA, offline preparation, the local release and Whisper recovery. The downloads, gallery, translated guides and measurements below describe earlier upstream versions. This local build has its own user interface and has no published performance or intelligence comparison.
+
 <p align="center">
   <a href="https://saadkamal.github.io/opensky/"><img src="docs/banner.png" width="100%" alt="Opensky — Your desktop, by voice or text."></a>
 </p>
@@ -100,28 +103,28 @@ The **Language** menu controls commands and replies independently. Changing the 
 
 To try Opensky without an account or key, choose **Skip for now**, type `label Hello` and press Enter. A label should appear on your screen. [More offline commands ↓](#local-commands)
 
-For voice control or questions about your screen, open **Connection** during setup or in **Settings**.
+For voice control or questions about your screen, open **Provider** during setup or in **Settings**.
 
 1. **Pick a model.** Opensky starts with **Gemini 4 Live** if you have a Google AI Studio key. It can also pick up a configured provider or an existing ChatGPT sign-in through Codex. If it finds neither, setup offers Gemini 4 Live first. You can always switch providers, change the model or [run one locally](docs/local.md). For speech, look for **Voice** or **Live audio + video** next to the model.
-2. Select **Continue → Check all permissions**. On Mac, allow Accessibility and Screen Recording, then reopen Opensky if prompted. On Windows, Opensky can’t control elevated windows. On Linux, it checks for the required desktop tools. Allow microphone access for voice.
-3. Choose **Start listening** or **Use text only**. For a text model, choose **Save changes**. The bar shows your provider and model below the input. Change either in **Settings → Connection**.
+2. Select **Continue → Check access**. On Mac, allow Accessibility and Screen Recording, then reopen Opensky if prompted. On Windows, Opensky can’t control elevated windows. On Linux, it checks for the required desktop tools. Allow microphone access for voice.
+3. Choose **Start listening** or **Use text only**. For a text model, choose **Save changes**. Press ⌘, or right-click the bar to choose **Settings → Provider**.
 
-Press <kbd>Ctrl</kbd> + <kbd>Space</kbd> or choose **Show Opensky** from the tray. In 0.7.0 the compact bar keeps the model under your command. Drag the logo to move it. Settings opens at full width, then the bar returns to the spot you chose. Check **Preferences** for your shortcut if another app already uses it.
+Use **Control Space** or choose **Show Opensky** from the tray. In the local macOS build, press **Return** to send a command and **⌘D** for voice. Drag the empty panel to a top corner or the center. Under **Settings → General**, check the active shortcut or select another one if the default is taken.
 
 > [!IMPORTANT]
-> Use **Stop** in the bar or tray to end the session. **Gemini Live and MiniCPM Live share your mic and primary screen even when you’re silent.** MiniCPM processes them locally. If you enable **Listen automatically on launch**, sharing starts as soon as you open Opensky. Close private windows and watch each action. [What leaves your computer?](SECURITY.md)
+> Use **Stop** in the bar or tray to end the session. **Gemini Live and MiniCPM Live share your mic and selected screen even when you’re silent.** MiniCPM processes them locally. If you enable **Listen automatically on launch**, sharing starts as soon as you open Opensky. Close private windows and watch each action. [What leaves your computer?](SECURITY.md)
 
-Where global shortcuts work, press <kbd>Esc</kbd> during a task to stop. Press it again within a second to hide the bar. On Hyprland, use the [stop shortcut](packaging/omarchy/opensky.lua) or run `opensky --stop`.
+Use **Stop** or, where available, press **⌘⇧.** or **Esc twice within one second** to stop a task. Escape in a focused text field can clear the draft first. Hover over the panel to close it. On Hyprland, use the [stop shortcut](packaging/omarchy/opensky.lua) or run `opensky --stop`.
 
-**Try “point to the Search button.”** Opensky 0.7.0 checks the active window locally first. When it finds a matching control, it can point without sending a new screenshot to the model. For supported buttons, it can perform a requested click without moving your mouse. Review prompts let you inspect the proposed action and choose **Allow once** or **Cancel**. [How targeting and review work](docs/commands.md#how-opensky-checks-a-target)
+**Try “point to the Search button.”** OpenSky can mark a unique local match without sending a screenshot to a model. For a supported button it can activate the original target directly. There is no per-action approval window. [How input is checked](docs/commands.md#how-opensky-checks-a-target)
 
-**Using a gamepad to move the mouse?** Choose **Settings → Preferences → Pointer tolerance → Controller** if stick drift keeps pausing commands. It works without an account or API key. [How to test it](docs/commands.md#gamepads-and-pointer-drift)
+**Using a gamepad to move the mouse?** Choose **Settings → General → Advanced → Pointer tolerance → Controller** if stick drift keeps pausing commands. It works without an account or API key. [How to test it](docs/commands.md#gamepads-and-pointer-drift)
 
 ### Use your language
 
 [Read Opensky’s README in 74 languages](docs/languages/README.md). Each guide covers installation, permissions, choosing a model, local voice control, latency, costs and troubleshooting. I kept the setting names in English so you can find them in the app.
 
-Open **Settings → Connection → Language**. Leave it on **Automatic** to switch languages, or pick one for short voice commands and replies. [See the picker](docs/screenshots/languages.png).
+Open **Settings → Provider → Language**. Leave it on **Automatic** to switch languages, or pick one for short voice commands and replies. [See the picker](docs/screenshots/languages.png).
 
 Try typing `Desplázate hacia abajo`, `مرر للأسفل`, `Sogeza chini` or `向下滚动` in Automatic mode. All four scroll down locally. More complex requests depend on your model. For offline speech, use [multilingual Whisper](docs/local.md#add-voice-with-whisper). [See which commands it recognized and how long they took](docs/benchmarks/whisper.md).
 
@@ -204,9 +207,9 @@ For “scroll down” I took a shortcut. Whisper starts transcribing while Opens
 
 ## Choose a connection
 
-In Opensky 0.7.0, open **Settings → Connection → Help me choose** for a recommendation. [Compare the three setups](docs/fast-voice.md) or pick a provider below.
+On first setup, **Help me choose** suggests a provider. [Compare the three setups](docs/fast-voice.md) or pick a provider below.
 
-| In Settings → Connection | How it works | What you need |
+| In Settings → Provider | How it works | What you need |
 | --- | --- | --- |
 | ChatGPT subscription · Codex | Sends a voice clip and screenshot after you pause. With [local Whisper](docs/local.md#using-whisper-with-a-chatgpt-subscription), simple navigation runs on your computer and other requests send text and a screenshot. | [Codex CLI](https://developers.openai.com/codex/cli/) signed in with ChatGPT. Choose a **Voice** model or enable **Use local Whisper for voice** in Opensky 0.7.0. |
 | Gemini Live · Google AI Studio | Streams audio and screen updates. Defaults to `gemini-4-live`. | [Google Gemini API key](https://aistudio.google.com/apikey) |
@@ -225,8 +228,8 @@ In Opensky 0.7.0, open **Settings → Connection → Help me choose** for a reco
 - **ChatGPT.** Select **Sign in** or run `codex login`. Opensky keeps Codex ready between requests. On supported models such as [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra), choosing **Fast** or **Ultrafast** also shortens the pause that ends a command from 360 to 260 ms. Both can use more of your allowance. If you pause mid-sentence, stick with **Use Codex settings**. A failed request never switches you to API billing.
 - **Gemini Live.** Use the mic to start sharing. **Stop** ends both streams. In text-only mode, Opensky sends images on demand. Replies appear as text in the bar.
 - **OpenAI Realtime.** Try [GPT-Realtime-2.1 mini](https://developers.openai.com/api/docs/models/gpt-realtime-2.1-mini) for short commands. Opensky uploads a screenshot when you start speaking and sends a fresh one if the screen has changed by the time you pause. Select a model or enter its ID. A saved choice overrides `OPENSKY_MODEL`.
-- **OpenAI-compatible API.** Open [Settings → Connection](docs/screenshots/custom.png) and enter the model ID your gateway uses. With `https://gateway.example.com/v1` as the base URL, Opensky sends requests to `/v1/chat/completions`. For a server on this computer, you can use an address like `http://127.0.0.1:8080/v1`. Leave the key blank for a server that accepts anonymous requests. For voice, start [local Whisper](docs/local.md#add-voice-with-whisper) and click **Refresh**. [What the server receives and how to set an environment key](SECURITY.md#custom-gateways).
-- **Vercel AI Gateway.** In **Settings → Connection**, choose **Vercel AI Gateway**, paste your gateway key and [pick a model](docs/screenshots/vercel.png). The default is [Gemini 4 Neon Fast](https://vercel.com/ai-gateway/models/google/gemini-4-neon-fast). It uses a higher-priced tier. For continuous voice and video, use **Gemini Live · Google AI Studio** with a Google key. The list shows models that advertise image input and tool calls. You can also enter a custom `provider/model` ID. For voice, start [Whisper](docs/local.md#add-voice-with-whisper) and click **Refresh**. Audio stays on your computer. Vercel and the model provider receive the transcript and screen images when you need the model.
+- **OpenAI-compatible API.** Open [Settings → Provider](docs/screenshots/custom.png) and enter the model ID your gateway uses. With `https://gateway.example.com/v1` as the base URL, Opensky sends requests to `/v1/chat/completions`. For a server on this computer, you can use an address like `http://127.0.0.1:8080/v1`. Leave the key blank for a server that accepts anonymous requests. For voice, start [local Whisper](docs/local.md#add-voice-with-whisper) and click **Refresh**. [What the server receives and how to set an environment key](SECURITY.md#custom-gateways).
+- **Vercel AI Gateway.** In **Settings → Provider**, choose **Vercel AI Gateway**, paste your gateway key and [pick a model](docs/screenshots/vercel.png). The default is [Gemini 4 Neon Fast](https://vercel.com/ai-gateway/models/google/gemini-4-neon-fast). It uses a higher-priced tier. For continuous voice and video, use **Gemini Live · Google AI Studio** with a Google key. The list shows models that advertise image input and tool calls. You can also enter a custom `provider/model` ID. For voice, start [Whisper](docs/local.md#add-voice-with-whisper) and click **Refresh**. Audio stays on your computer. Vercel and the model provider receive the transcript and screen images when you need the model.
 - **API keys.** Paste your key in Settings or set `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `AI_GATEWAY_API_KEY` or `OPENAI_API_KEY` before launch. Both OpenRouter options share one key. Switching providers turns off automatic listening until you enable it again.
 - **Ollama.** Start Ollama, run `ollama pull qwen3-vl:2b-instruct` and select the model in Settings. Opensky connects to `127.0.0.1:11434`. Disable Ollama’s cloud features for offline use.
 
@@ -268,31 +271,20 @@ Try `open downloads`, `next tab`, `zoom in`, `double click` and `bold the select
 | `screenshot` | Copy the screen to the clipboard, replacing its contents. |
 | `record 3` | Save a silent WebM in Movies or Videos. Choose 1–15 seconds. |
 
-I ran `label` 20 times on an Apple Silicon Mac with the bar already open. The median was **7.7 ms** and the 95th percentile was **10.1 ms** from submission to the overlay update, before the screen refreshed. Try `npm run smoke` on your machine.
+I ran `label` 20 times on an Apple Silicon Mac with the bar already open. The median was **7.7 ms** and the 95th percentile was **10.1 ms** from submission to the overlay update, before the screen refreshed. The local smoke suite checks behavior without measuring speed.
 
 ## Build from source
 
-Use Node.js 24 and npm. On Linux, install the [desktop tools](docs/linux.md) first.
+The macOS workspace uses Bazel by default. Start with the [offline build guide](docs/macos-build.md). The developer needs local Node dependencies, an Electron archive and the matching Bazel registry metadata.
 
 ```sh
-git clone https://github.com/saadkamal/opensky.git
-cd opensky
-npm ci
-npm start
+bazel build //:opensky
+bazel test //...
+bazel run //:opensky
+bash tools/idea.sh release
 ```
 
-| Command | Purpose |
-| --- | --- |
-| `npm run check` | Check formatting and run the offline tests. |
-| `npm run audit:deps` | [Check dependencies](SECURITY.md#dependency-checks) for known vulnerabilities and verify registry signatures. Requires internet access. |
-| `npm run test:scroll` | Time a spoken scroll in an isolated window with [local Whisper](docs/fast-voice.md#run-the-test). |
-| `npm run test:gemini` | Time a [Gemini Live request](docs/latency.md#run-it-yourself) with a simulated desktop. API charges may apply. |
-| `npm run smoke` | Launch an isolated graphical test with synthetic screen data. |
-| `npm run pack` | Build and inspect an unpacked app for this OS. |
-| `npm run dist` | Build installers and archives for your platform. |
-| `npm run test:local -- ollama` | [Test a local model](docs/latency.md#local-models) on the sample screenshots. |
-
-If you try Opensky on a new desktop, I’d love to hear which shortcuts worked and whether the clicks landed where you expected. [Report a bug](https://github.com/saadkamal/opensky/issues/new?template=bug.yml) or [find your way around the code](CONTRIBUTING.md).
+The corresponding IntelliJ IDEA configurations are **OpenSky · Build**, **OpenSky · Tests**, **OpenSky · Run** and **OpenSky · Release**. The release is a locally signed ZIP in `bazel-bin`. For the existing portable Electron path use `npm run start:electron` and `npm run test:node` with dependencies already provided. The macOS release check does not certify Windows or Linux packages.
 
 ## License
 

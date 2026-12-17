@@ -42,3 +42,50 @@
 .box span {
   transform: translateY(-110%);
 }
+
+.erase {
+  position: absolute;
+  width: 19px;
+  height: 19px;
+  border: 1px solid #0002;
+  background: #f7f7f7;
+  border-radius: 50%;
+  opacity: 0;
+  transition: opacity 0.14s;
+  box-shadow: 0 1px 4px #0003;
+  display: grid;
+  place-items: center;
+}
+.erase::before,
+.erase::after {
+  content: "";
+  position: absolute;
+  width: 9px;
+  height: 1.5px;
+  transform: rotate(45deg);
+  background: #262626;
+  border-radius: 1px;
+}
+.erase::after {
+  transform: rotate(-45deg);
+}
+div:hover > .erase,
+span:hover > .erase,
+.erase:hover {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .label,
+  .line,
+  .box {
+    animation: mark-in 0.18s ease-out;
+  }
+}
+@keyframes mark-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

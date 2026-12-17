@@ -275,3 +275,26 @@ test("an invalid later tool cannot leak its arguments or run a partial batch", a
   assert.deepEqual(acted, []);
   assert.deepEqual(done, []);
 });
+
+test("mute discards in-flight voice previews and an unfinished remote utterance", async () => {
+  const { muteSession } = require("../app/voice-lifecycle");
+  const frame = Promise.withResolvers();
+  const { client, ws, acted, errors } = setup({ frame: () => frame.promise });
+  ws.open();
+  const speaking = client.receive({
+    type: "input_audio_buffer.speech_started",
+  });
+  muteSession(client);
+  frame.resolve("data:image/jpeg;base64,AA==");
+  await speaking;
+  ws.emit("message", JSON.stringify({ type: "input_audio_buffer.committed" }));
+  await tick();
+  assert.equal(client.speaking, null);
+  assert.equal(client.preview, null);
+  assert.equal(ws.readyState, 3);
+  assert.deepEqual(
+    ws.sent.map((e) => e.type),
+    ["session.update"],
+  );
+  assert.deepEqual([...acted, ...errors], []);
+});

@@ -64,6 +64,9 @@ function quartz() {
   );
   const post = lib.func("void CGEventPost(int, void *)");
   const release = lib.func("void CFRelease(void *)");
+  const keyCount = lib.func(
+    "uint32_t CGEventSourceCounterForEventType(int, uint32_t)",
+  );
   const idle = lib.func(
     "double CGEventSourceSecondsSinceLastEventType(int, uint32_t)",
   );
@@ -72,6 +75,7 @@ function quartz() {
     release(e);
   };
   return {
+    keyCount: () => keyCount(1, 10),
     typing: () => idle(1, 10) < 0.032,
     move: (p) => emit(mouse(null, 5, p, 0)),
     click(p, button, count) {

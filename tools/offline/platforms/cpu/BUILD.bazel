@@ -1,0 +1,10 @@
+package(default_visibility = ["//visibility:public"])
+
+constraint_setting(name = "cpu")
+
+[constraint_value(
+    name = name,
+    constraint_setting = ":cpu",
+) for name in ["x86_64", "arm64", "arm64e", "x86_32", "ppc", "ppc64le", "mips64", "riscv64", "s390x"]]
+
+alias(name = "aarch64", actual = ":arm64")

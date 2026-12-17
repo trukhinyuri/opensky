@@ -1,0 +1,7 @@
+common --repository_disable_download
+build --action_env=PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+test --test_output=errors
+test --test_env=PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+
+common --downloader_config=tools/offline/downloads.cfg
+common --lockfile_mode=error

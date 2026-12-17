@@ -1,5 +1,5 @@
 // Cross-packaging needs the destination's optional Koffi dependency too.
-const { existsSync } = require("node:fs");
+const { existsSync, rmSync } = require("node:fs");
 const { join } = require("node:path");
 module.exports = async ({
   appOutDir,
@@ -17,6 +17,9 @@ module.exports = async ({
           "Resources",
         )
       : join(appOutDir, "resources");
+  // A pre-provisioned Electron ZIP carries the sample app as a sibling
+  // resource. Remove it from the temporary bundle before signing.
+  rmSync(join(root, "default_app.asar"), { force: true });
   const entries = require("@electron/asar")
     .listPackage(join(root, "app.asar"))
     .map((s) => s.replaceAll("\\", "/"));
@@ -39,9 +42,12 @@ module.exports = async ({
     "/app/gateway-url.js",
     "/app/chat-stream.js",
     "/app/controls/worker.js",
-    "/app/controls/review-preload.js",
-    "/app/controls/review.html",
-    "/app/controls/review.css",
+    "/app/controls/patch.js",
+    "/app/controls/execute.js",
+    "/app/overlay-preload.js",
+    "/app/channels.js",
+    "/app/composer.js",
+    "/app/glass.js",
     "/app/controls/mac.js",
     "/app/controls/linux.js",
     "/app/controls/windows.js",

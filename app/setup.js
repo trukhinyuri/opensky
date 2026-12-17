@@ -15,9 +15,9 @@ const descriptions = {
     "Uses your Codex sign-in and ChatGPT plan limits. Selected screen images and voice clips go to ChatGPT.",
   api: "OpenAI bills Realtime separately from ChatGPT. While listening, audio streams to OpenAI along with selected screen images.",
   gemini:
-    "While listening, Google receives mic audio and your primary screen at up to 1 frame/sec, even during silence. Free-tier data may be used to improve Google products.",
+    "While listening, Google receives mic audio and your selected screen at up to 1 frame/sec, even during silence. Free-tier data may be used to improve Google products.",
   routerlive:
-    "While listening, OpenRouter and Google receive mic audio and your primary screen at up to 1 frame/sec, even during silence. Uses your OpenRouter key and credits. Realtime is in alpha.",
+    "While listening, OpenRouter and Google receive mic audio and your selected screen at up to 1 frame/sec, even during silence. Uses your OpenRouter key and credits. Realtime is in alpha.",
   vercel:
     "Gemini 4 Neon Fast uses Vercel’s higher-priced Fast tier. Vercel and the model provider receive prompts and screenshots on demand. Voice uses local Whisper.",
   custom:
@@ -51,13 +51,16 @@ const usesWhisper = () =>
 const languageEntry = () =>
   prefs.languages.find(({ id }) => id === $("language").value);
 const speechBlocked = () => usesWhisper() && languageEntry()?.whisper === false;
-const canSpeak = () =>
-  !speechBlocked() &&
-  (chatWhisper()
-    ? localSpeech && choices.some((m) => m.id === modelId())
-    : choices.some((m) => m.id === modelId() && m.audio) ||
-      selected() === "api" ||
-      (["ollama", "vercel", "custom"].includes(selected()) && localSpeech));
+const canSpeak = () => {
+  if (speechBlocked()) return false;
+  if (usesWhisper()) {
+    if (!localSpeech) return false;
+    return !chatWhisper() || choices.some((m) => m.id === modelId());
+  }
+  return (
+    selected() === "api" || choices.some((m) => m.id === modelId() && m.audio)
+  );
+};
 
 let languageNames;
 function loadLanguages() {
@@ -117,9 +120,10 @@ function warning(text = "") {
   if (text) $("setupError").scrollIntoView({ block: "nearest" });
 }
 function displayModel(provider, id) {
-  $("activeModel").title = $("activeModel").textContent =
+  const description =
     tr(names[provider]) + " · " + (id || tr("Automatic model"));
-  $("identity").hidden = !$("settings").hidden;
+  input.setAttribute("aria-description", description);
+  $("subtitle").textContent = description;
 }
 function buttons() {
   const next = first && page !== "Permissions";
@@ -144,6 +148,7 @@ function buttons() {
 function tabs(name) {
   page = name;
   $("guidePage").hidden = name !== "Guide";
+  if (name !== "Options") cancelRecording();
   $("settingsTabs").hidden = $("settingsActions").hidden = name === "Guide";
   for (const tab of ["Connection", "Permissions", "Options"]) {
     $(
@@ -155,10 +160,11 @@ function tabs(name) {
     ).hidden = name !== tab;
     $("tab" + tab).setAttribute("aria-pressed", String(name === tab));
   }
-  $("settings").scrollTop = 0;
+  $("pages").scrollTop = 0;
   warning();
   buttons();
   if (page === "Permissions") refreshPermissions();
+  if (page === "Connection") $("pages").scrollTop = 0;
 }
 for (const tab of ["Connection", "Permissions", "Options"])
   $("tab" + tab).onclick = () => tabs(tab);
@@ -240,7 +246,7 @@ function refreshVoice() {
           )
         : live
           ? tr(
-              "Opening Opensky will stream your mic and primary screen to {provider} until you stop. API charges may apply.",
+              "Opening Opensky will stream your mic and selected screen to {provider} until you stop. API charges may apply.",
               {
                 provider:
                   selected() === "gemini"
@@ -353,6 +359,8 @@ async function loadProvider(login = false, detect = false, refresh = false) {
   $("plan").hidden = id !== "chatgpt";
   $("chatVoice").hidden = id !== "chatgpt";
   $("localPanel").hidden = !localProviders.includes(id) && !usesWhisper();
+  $("localHelp").hidden = true;
+  $("localGuide").setAttribute("aria-expanded", "false");
   localSpeech = false;
   $("notice").textContent = tr(descriptions[id]);
   $("fallback").hidden = true;
@@ -499,8 +507,12 @@ async function loadProvider(login = false, detect = false, refresh = false) {
 }
 $("rescan").onclick = () =>
   chatWhisper() ? checkChatSpeech() : loadProvider(false, false, true);
-$("localGuide").onclick = () =>
-  sky.invoke("localGuide").catch((e) => warning(message(e)));
+$("localGuide").onclick = () => {
+  $("localHelp").hidden = !$("localHelp").hidden;
+  $("localGuide").setAttribute("aria-expanded", String(!$("localHelp").hidden));
+  if (!$("localHelp").hidden)
+    $("localHelp").scrollIntoView({ block: "nearest" });
+};
 $("login").onclick = () => loadProvider(true);
 $("getKey").onclick = () =>
   sky.invoke("getKey", selected()).catch((e) => warning(message(e)));
@@ -629,6 +641,7 @@ for (const name of ["input", "screen", "mic"])
   $(name + "Perm").onclick = () => checkAccess([name]);
 $("checkAll").onclick = () => checkAccess(["input", "screen", "mic"]);
 window.addEventListener("focus", () => {
+  if (!$("settings").hidden) updateSpeechHealth();
   if (page === "Permissions" && !$("settings").hidden && !checking) {
     tested.clear();
     refreshPermissions();
@@ -637,42 +650,132 @@ window.addEventListener("focus", () => {
 function closeSettings() {
   generation++;
   $("settings").hidden = true;
+  clearInterval(healthTimer);
   $("command").hidden = false;
-  $("identity").hidden = !prefs?.onboarded;
+  cancelRecording();
+  refresh();
   $("key").value = "";
   resizeBar();
   input.focus();
+}
+let healthTimer;
+let checkingSpeech = false;
+async function updateSpeechHealth() {
+  if (
+    checkingSpeech ||
+    $("settings").hidden ||
+    !usesWhisper() ||
+    (page !== "Connection" && page !== "Permissions")
+  )
+    return;
+  const ticket = generation;
+  checkingSpeech = true;
+  try {
+    const ready = await sky.invoke("speechReady").catch(() => false);
+    if (ticket !== generation || $("settings").hidden || !usesWhisper()) return;
+    if (ready === localSpeech) return;
+    localSpeech = ready;
+    $("localState").textContent = tr(
+      ready ? "Whisper ready" : "Text only · Start Whisper to use voice",
+    );
+    refreshVoice();
+  } finally {
+    checkingSpeech = false;
+  }
 }
 async function openSettings(saved, reconnect = false) {
   sky.send("stop");
   prefs = saved || (await sky.invoke("settings"));
   tested.clear();
   first = !prefs.onboarded;
+  $("chooseSetup").hidden = !first;
   $("title").textContent = first
     ? tr("Welcome to Opensky")
     : tr("Opensky settings");
   $("subtitle").textContent = first
     ? tr("Choose a connection, then check access.")
     : tr("Manage your connection and desktop access.");
-  $("command").hidden = $("identity").hidden = true;
+  $("command").hidden = true;
   $("settings").hidden = false;
-  $("shortcut").textContent = prefs.shortcut;
+  shortcutDraft = prefs.shortcut;
+  cancelRecording();
+  $("displayRow").hidden = prefs.displays.length < 2;
+  $("display").replaceChildren(
+    ...prefs.displays.map(
+      ({ name, id, size }) =>
+        new Option(name + " · " + size.width + " × " + size.height, String(id)),
+    ),
+  );
+  $("display").value = String(prefs.displayId);
+  $("actionSpeed").value = prefs.actionSpeed;
+  $("preferences").hidden = true;
+  $("editPreferences").setAttribute("aria-expanded", "false");
+  $("editPreferences").textContent = tr("Edit");
   $("pointerMode").value = prefs.pointerMode;
   $("appVersion").textContent = "Opensky " + prefs.version;
-  $("updateRow").hidden = !prefs.packaged;
-  $("automaticUpdates").checked = prefs.automaticUpdates;
   $("provider").value = prefs.provider;
   $("localVoice").checked = !!prefs.localVoice;
   loadLanguages();
   $("preferences").value = prefs.preferences;
-  $("slow").checked = prefs.slow;
   $("autoListen").checked = prefs.autoListen;
-  tabs("Connection");
+  if (!first) displayModel(prefs.provider, prefs.models[prefs.provider]);
+  tabs(first || reconnect ? "Connection" : "Options");
   resizeBar();
+  $("tab" + page).focus({ focusVisible: false });
+  clearInterval(healthTimer);
+  healthTimer = setInterval(updateSpeechHealth, 5000);
   await loadProvider(false, first || reconnect);
 }
 $("back").onclick = closeSettings;
-$("gear").onclick = () => openSettings();
+let recordingShortcut = false,
+  shortcutDraft;
+function shortcutLabel(value) {
+  if (!value) return tr("Choose shortcut");
+  return value
+    .replace("CommandOrControl", prefs.platform === "darwin" ? "⌘" : "Ctrl")
+    .replace("Control", prefs.platform === "darwin" ? "⌃" : "Ctrl")
+    .replace("Alt", prefs.platform === "darwin" ? "⌥" : "Alt")
+    .replace("Shift", prefs.platform === "darwin" ? "⇧" : "Shift")
+    .replaceAll("+", " ");
+}
+function cancelRecording() {
+  recordingShortcut = false;
+  $("shortcut").textContent = shortcutLabel(shortcutDraft);
+  $("shortcut").setAttribute("aria-pressed", "false");
+}
+$("shortcut").onclick = () => {
+  if (recordingShortcut) return cancelRecording();
+  recordingShortcut = true;
+  $("shortcut").textContent = tr("Press shortcut…");
+  $("shortcut").setAttribute("aria-pressed", "true");
+};
+$("shortcut").onblur = cancelRecording;
+$("shortcut").onkeydown = (e) => {
+  if (!recordingShortcut || e.key === "Tab") return;
+  e.stopPropagation();
+  e.preventDefault();
+  if (e.key === "Escape") return cancelRecording();
+  const key = e.code.replace(/^(?:Key|Digit)/, "");
+  if (!/^(Space|[A-Z0-9]|F\d{1,2})$/.test(key)) return;
+  if (!e.metaKey && !e.ctrlKey && !e.altKey) return;
+  shortcutDraft = [
+    e.metaKey && "CommandOrControl",
+    e.ctrlKey && "Control",
+    e.altKey && "Alt",
+    e.shiftKey && "Shift",
+    key,
+  ]
+    .filter(Boolean)
+    .join("+");
+  cancelRecording();
+};
+$("editPreferences").onclick = () => {
+  const field = $("preferences");
+  field.hidden = !field.hidden;
+  $("editPreferences").setAttribute("aria-expanded", String(!field.hidden));
+  $("editPreferences").textContent = tr(field.hidden ? "Edit" : "Done");
+  if (!field.hidden) field.focus();
+};
 async function save(listen) {
   if (page === "Guide" || checking || $("save").disabled) return;
   const id = selected();
@@ -732,7 +835,9 @@ async function save(listen) {
       key: cred ? $("key").value.trim() : "",
       remove,
       preferences: $("preferences").value,
-      slow: $("slow").checked,
+      actionSpeed: $("actionSpeed").value,
+      shortcut: shortcutDraft,
+      displayId: Number($("display").value),
       shareControls: !$("controlOptions").hidden && $("shareControls").checked,
       autoListen: canSpeak() && $("autoListen").checked && (!first || start),
     });
@@ -740,9 +845,8 @@ async function save(listen) {
     closeSettings();
     displayModel(id, prefs.models[id]);
     if (start) await beginVoice();
-    else if (id === "chatgpt") sky.send("warm");
   } catch (e) {
-    tabs("Connection");
+    tabs(/shortcut/i.test(e.message) ? "Options" : "Connection");
     warning(tr(message(e)));
   } finally {
     buttons();
@@ -758,6 +862,7 @@ sky
   .invoke("settings")
   .then(async (saved) => {
     prefs = saved;
+    document.documentElement.classList.toggle("native", saved.glass);
     setUiLanguage(saved.locale);
     applyLanguage(saved);
     if (!saved.onboarded) {
@@ -765,18 +870,10 @@ sky
       return;
     }
     displayModel(saved.provider, saved.models[saved.provider]);
-    if (saved.autoListen) await beginVoice(true);
-    else if (saved.provider === "chatgpt") sky.send("warm");
+    sky.send("initialized");
   })
   .catch(fail);
 
-$("checkUpdates").onclick = async () => {
-  try {
-    await sky.invoke("checkUpdates");
-  } catch (e) {
-    warning(message(e));
-  }
-};
 $("pointerMode").onchange = async () => {
   const select = $("pointerMode");
   select.disabled = true;
@@ -788,18 +885,5 @@ $("pointerMode").onchange = async () => {
     warning(message(e));
   } finally {
     select.disabled = false;
-  }
-};
-$("automaticUpdates").onchange = async () => {
-  const toggle = $("automaticUpdates");
-  toggle.disabled = true;
-  try {
-    await sky.invoke("automaticUpdates", toggle.checked);
-    prefs.automaticUpdates = toggle.checked;
-  } catch (e) {
-    toggle.checked = prefs.automaticUpdates;
-    warning(message(e));
-  } finally {
-    toggle.disabled = false;
   }
 };

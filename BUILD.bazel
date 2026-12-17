@@ -1,0 +1,90 @@
+load(":build.bzl", "desktop", "desktop_test")
+
+exports_files(["package-lock.json"])
+
+filegroup(
+    name = "npm",
+    srcs = glob(
+        ["node_modules/**"],
+        exclude = [
+            "node_modules/.bin/**",
+            "node_modules/.cache/**",
+            "node_modules/electron/dist/**",
+        ],
+    ),
+)
+
+filegroup(
+    name = "application",
+    srcs = glob(["app/**", "assets/**", "packaging/**"]) + [
+        "LICENSE",
+        "package.json",
+        "package-lock.json",
+        ":npm",
+    ],
+)
+
+filegroup(
+    name = "sources",
+    srcs = glob(["scripts/*.js", "scripts/*.sh", "tools/*.js"]) + [":application"],
+)
+
+genrule(
+    name = "glass",
+    srcs = ["native/Glass.m", "tools/native.sh"],
+    outs = ["OpenSkyGlass.dylib"],
+    cmd = "/bin/bash $(location tools/native.sh) $@",
+    tags = ["requires-darwin", "no-remote"],
+)
+
+genrule(
+    name = "release",
+    srcs = [
+        ":application",
+        ":glass",
+        "scripts/verify-package.js",
+        "tools/package.js",
+        "tools/runtime.js",
+        "@electron_runtime//:runtime.zip",
+    ],
+    outs = ["Opensky-mac.zip"],
+    cmd = "node tools/package.js $(location @electron_runtime//:runtime.zip) $(location :glass) $@",
+    message = "Packaging and verifying the local macOS application",
+    tags = ["requires-darwin", "no-remote"],
+)
+
+desktop(
+    name = "opensky",
+    args_files = [":release"],
+    script = "tools/run.sh",
+)
+
+desktop_test(
+    name = "unit",
+    size = "small",
+    data = [
+        ":sources",
+        "CONTRIBUTING.md",
+        "README.md",
+        "SECURITY.md",
+    ] + glob(["docs/**", "demo/**", "test/**"]),
+    script = "tools/unit.sh",
+)
+
+desktop_test(
+    name = "ui",
+    size = "small",
+    args_files = ["@electron_runtime//:runtime.zip", ":glass"],
+    data = [":sources"],
+    script = "tools/ui.sh",
+    tags = ["requires-darwin", "local", "exclusive"],
+)
+
+desktop_test(
+    name = "bundle",
+    size = "small",
+    args_files = [":release"],
+    data = [":sources"] + glob(["test/*.test.js"]),
+    script = "tools/bundle.sh",
+    tags = ["requires-darwin", "local"],
+)

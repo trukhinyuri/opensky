@@ -66,6 +66,12 @@ function local(input, language, platform = process.platform) {
       ...(/^label$/i.test(literal[1]) ? { x: 500, y: 400 } : {}),
     };
   const text = spoken(input);
+  if (
+    /^(?:clear (?:all )?(?:annotations|drawings|marks)|убери (?:все )?(?:метки|пометки)|очисти метки|wis (?:alle )?markeringen)$/.test(
+      text,
+    )
+  )
+    return { action: "clear" };
   const open = /^open (?:(?:my|the) )?([a-z]+)( folder)?$/.exec(text);
   if (
     open &&
@@ -126,6 +132,7 @@ const actions = [
   "press",
   "type",
   "label",
+  "clear",
   "box",
   "line",
   "copy_region",

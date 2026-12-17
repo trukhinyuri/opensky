@@ -2,7 +2,11 @@
 
 If a click lands a few pixels off on your display or Opensky cuts you off mid-sentence, I’d like to hear about it. A [bug report](https://github.com/saadkamal/opensky/issues/new?template=bug.yml) with a command I can try is a good place to start.
 
-## Run a local copy
+## Local macOS build
+
+Use [Bazel and the shared IntelliJ IDEA configurations](docs/macos-build.md) for this checkout. Keep downloaded artifacts, profiles, registry caches and generated test evidence outside the source tree. The local release workflow does not publish or install the bundle.
+
+## Upstream development workflow
 
 Fork the repository, clone your fork and run these commands with Node.js 24 and npm.
 

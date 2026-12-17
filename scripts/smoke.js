@@ -20,6 +20,24 @@ const dir = fs.mkdtempSync(
   require("node:path").join(require("node:os").tmpdir(), "opensky-test-"),
 );
 app.setPath("userData", dir);
+// Functional checks do not reserve any of the developer’s shortcuts.
+const { globalShortcut } = require("electron");
+const bindings = new Map();
+globalShortcut.register = (key, fn) => {
+  if (bindings.has(key)) return false;
+  bindings.set(key, fn);
+  return true;
+};
+globalShortcut.isRegistered = (key) => bindings.has(key);
+globalShortcut.unregister = (key) => bindings.delete(key);
+app.on("web-contents-created", (_, contents) => {
+  contents.on("console-message", (details) => {
+    if (details.level === "error") console.error("Renderer:", details.message);
+  });
+});
+global.fetch = async () => {
+  throw Error("No network in functional UI tests");
+};
 app.getPreferredSystemLanguages = () => ["en-US"];
 delete process.env.OPENAI_API_KEY;
 delete process.env.AI_GATEWAY_API_KEY;
@@ -34,14 +52,11 @@ require("../app/codex").Server = class {
   }
   close() {}
 };
-const start = performance.now();
-// Keep local performance samples out of the public CI log.
-const logTiming = (...args) => {
-  if (!process.env.CI) console.log(...args);
-};
 require("../app/main");
 let whisperReady = true;
 ipcMain.removeHandler("gatewayModels");
+ipcMain.removeHandler("speechReady");
+ipcMain.handle("speechReady", () => whisperReady);
 ipcMain.handle("gatewayModels", (_, id) => ({
   models: [
     { id: "google/vision" },
@@ -93,11 +108,10 @@ app
       );
     };
     assert(bar.isVisible());
-    logTiming(
-      "Visible after initial wait",
-      Math.round(performance.now() - start),
-      bar.getBounds(),
-    );
+    if (process.platform === "darwin" && process.env.OPENSKY_BUILD_DIR) {
+      await check('document.documentElement.classList.contains("native")');
+      assert(require("electron").systemPreferences.getAnimationSettings);
+    }
     await check('!$("settings").hidden && $("provider").value==="gemini"');
     await check(
       '$("language").value==="auto" && $("language").options.length>150',
@@ -135,7 +149,7 @@ app
     for (let i = 0; i < 100 && bar.getBounds().height <= 300; i++)
       await wait(50);
     assert(bar.getBounds().height > 300);
-    await check("window.innerWidth === 480");
+    await check("window.innerWidth === 540");
     if (process.env.SKY_TEST_IMAGES)
       fs.writeFileSync(
         "/tmp/sky4-connect.png",
@@ -287,20 +301,46 @@ app
       );
     await run('$("back").click()');
     await check('$("settings").hidden');
+    await check(
+      'document.activeElement === input && input.placeholder === "Control computer"',
+    );
+    const key = (name, options = {}) =>
+      run(
+        "document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,cancelable:true,key:" +
+          JSON.stringify(name) +
+          ",..." +
+          JSON.stringify(options) +
+          "}))",
+      );
+    await run('input.value="черновик";input.oninput()');
+    await key("Enter", { isComposing: true });
+    await key("Enter", { shiftKey: true });
+    assert.equal(await run("input.value"), "черновик");
+    await key("Escape");
+    await check('!input.value && $("settings").hidden');
+    await key(",", { metaKey: true });
+    await check('!$("settings").hidden');
+    await key("Escape");
+    await check('$("settings").hidden && document.activeElement===input');
+    // The test uses a private shortcut table and the real registered handler.
+    const toggle = bindings.get("Control+Space");
+    assert.equal(typeof toggle, "function");
+    toggle();
+    assert.equal(bar.isVisible(), false);
+    toggle();
+    assert.equal(bar.isVisible(), true);
+    await check("document.activeElement===input");
+    console.log(
+      "Composer, IME, draft Escape, Settings and global toggle passed",
+    );
     const send = (value) =>
       run(
         'document.getElementById("prompt").value=' +
           JSON.stringify(value) +
           ';document.getElementById("command").requestSubmit()',
       );
-    const t = performance.now();
     await send("label Hello");
     await check('document.getElementById("answer").textContent==="Done"');
-    logTiming(
-      "Label dispatch observed within",
-      Math.round(performance.now() - t),
-      "ms",
-    );
     const overlay = BrowserWindow.getAllWindows().find((w) => w !== bar);
     // The bar and overlay receive separate IPC messages. The bar can display
     // Done before the overlay renderer has inserted the label.
@@ -323,6 +363,23 @@ app
       })`);
     await waitForLabel("Hello");
     assert(
+      await overlay.webContents.executeJavaScript(
+        "typeof sky==='undefined' && typeof marks.dismiss==='function'",
+      ),
+    );
+    await run('input.value="unsent";input.focus();input.oninput()');
+    await key("ArrowUp");
+    assert.equal(await run("input.value"), "label Hello");
+    await key("ArrowDown");
+    assert.equal(await run("input.value"), "unsent");
+    await key("Escape");
+    await overlay.webContents.executeJavaScript(
+      'document.querySelector(".erase").click()',
+    );
+    for (let i = 0; i < 80 && overlay.isVisible(); i++) await wait(20);
+    assert(!overlay.isVisible(), "Dismiss should release the overlay");
+    console.log("Draft history and annotation dismissal passed");
+    assert(
       await overlay.webContents.executeJavaScript(`
       [[500,400],[0,0],[1000,1000],[5,998],[995,1]].every(([x,y])=>{
         const el=document.createElement("div");
@@ -339,25 +396,6 @@ app
         el.remove();
         return inside && visible;
       })`),
-    );
-    const times = [];
-    for (let i = 0; i < 20; i++) {
-      const begin = performance.now();
-      await send("label Test" + i);
-      await waitForLabel("Test" + i);
-      times.push(performance.now() - begin);
-    }
-    if (process.env.OPENSKY_SAMPLE_TIMES)
-      logTiming(
-        JSON.stringify({ labelMs: times.map((t) => Number(t.toFixed(3))) }),
-      );
-    times.sort((a, b) => a - b);
-    logTiming(
-      "Warm submit to overlay DOM (20 samples), median",
-      ((times[9] + times[10]) / 2).toFixed(1),
-      "ms, p95",
-      times[18].toFixed(1),
-      "ms",
     );
     await send("What is this?");
     await check('!$("settings").hidden && $("prompt").value==="What is this?"');
@@ -414,24 +452,26 @@ app
     );
     assert(!overlay.isVisible());
     // Exercise the real renderer and the frameless native window together.
-    // An invisible 480px window could still intercept desktop clicks.
-    await check("innerWidth === 360 && innerHeight <= 66");
-    assert.equal(bar.getBounds().width, 360);
-    await check('!$("identity").hidden && $("activeModel").clientWidth > 0');
+    // An invisible 540px window could still intercept desktop clicks.
+    await check("innerWidth === 268 && innerHeight <= 66");
+    assert.equal(bar.getBounds().width, 268);
+    await check(
+      '!$("entry").hidden && $("entry").clientWidth === 240 && $("entry").clientHeight === 36',
+    );
     await run(
       'displayModel("ollama", "very-long-id-".repeat(30)); status("مرحبا ".repeat(200))',
     );
-    await check("innerHeight > 200 && innerHeight < 310 && innerWidth === 360");
+    await check("innerHeight > 200 && innerHeight < 380 && innerWidth === 268");
     await check(
-      'panel.scrollWidth <= panel.clientWidth && $("answer").scrollHeight > $("answer").clientHeight && $("activeModel").title === $("activeModel").textContent',
+      'panel.scrollWidth <= panel.clientWidth && $("answer").scrollHeight > $("answer").clientHeight && input.getAttribute("aria-description").includes("very-long-id-")',
     );
     await run('$("dismiss").click()');
     await check('innerHeight <= 66 && $("response").hidden');
-    await run('$("gear").click()');
-    await check('innerWidth === 480 && !$("settings").hidden');
+    await run("openSettings()");
+    await check('innerWidth === 540 && !$("settings").hidden');
     await run('$("back").click()');
     await check(
-      "innerWidth === 360 && innerHeight <= 66 && document.activeElement === input",
+      "innerWidth === 268 && innerHeight <= 66 && document.activeElement === input",
     );
     console.log(
       "Compact bar, long reply, model label and settings round trip passed",
@@ -454,10 +494,25 @@ app
       '$("model").value="@org/vision+local";$("autoListen").checked=true;save(false)',
     );
     await check(
-      '$("settings").hidden && $("activeModel").textContent.includes("@org/vision+local")',
+      '$("settings").hidden && input.getAttribute("aria-description").includes("@org/vision+local")',
     );
     await run("openSettings()");
     await check('$("autoListen").checked && $("key").disabled');
+    await run('tabs("Connection")');
+    whisperReady = false;
+    await run("updateSpeechHealth()");
+    assert.equal(await run("canSpeak()"), false);
+    assert(await run('$("localState").textContent.includes("Start Whisper")'));
+    whisperReady = true;
+    await run("updateSpeechHealth()");
+    assert(
+      await run(
+        'canSpeak() && $("localState").textContent === "Whisper ready"',
+      ),
+    );
+    console.log(
+      "Whisper service loss and recovery refreshed without resetting the draft",
+    );
     await run('$("baseUrl").value+="/";$("baseUrl").oninput()');
     assert(await run('$("autoListen").checked && $("key").disabled'));
     await run(
@@ -570,7 +625,7 @@ app
       })()`);
       return { capture: false, rate };
     });
-    // Persist the opt-in, then reload the actual renderer to test cold initialization.
+    // Reloading a renderer is not a second cold start, even with opt-in saved.
     await run(
       'sky.invoke("save",{provider:"chatgpt",model:"test-model",preferences:"",language:"auto",autoListen:true})',
     );
@@ -579,10 +634,12 @@ app
     );
     bar.reload();
     await loaded;
+    await check("prefs?.autoListen === true && !voice && !stream && !context");
+    await run("beginVoice()");
     await check('voice && $("state").textContent==="Listening"');
     await run('$("stop").click()');
     await check("!voice && !stream && !context");
-    console.log("Automatic listening with synthetic audio and Stop passed");
+    console.log("Renderer reload stays silent, explicit voice and Stop passed");
     // Simulate a worklet rejecting after Stop and a successful restart.
     await run(`{
       const original = AudioWorklet.prototype.addModule;
@@ -611,10 +668,10 @@ app
         ipcMain.once("audio", (_, data) => resolve(data.byteLength)),
       );
       await run(`prefs.provider="${provider}";beginVoice()`);
-      await check('voice && $("state").textContent==="Sharing mic + screen"');
+      await check('voice && $("state").title==="Sharing mic + screen"');
       await run('status("Listening…")');
       await check(
-        'innerHeight <= 66 && !$("stop").hidden && $("response").hidden && $("state").clientWidth >= $("state").scrollWidth && $("activeModel").clientWidth > 0 && $("go").getBoundingClientRect().right <= innerWidth',
+        'innerHeight <= 120 && !$("voiceStop").hidden && $("response").hidden && $("state").clientWidth >= $("state").scrollWidth && $("entry").hidden && $("voiceStop").getBoundingClientRect().right <= innerWidth',
       );
       assert.equal(await block, (rate / 50) * 2);
       await run('$("stop").click()');
@@ -654,7 +711,7 @@ app
       'document.documentElement.lang==="ko" && $("micPerm").textContent==="설정 ↗"',
     );
     assert.equal(await run('$("micRow").hidden'), false);
-    assert.equal(await run('$("prompt").placeholder'), "Opensky에 요청하세요…");
+    assert.equal(await run('$("prompt").placeholder'), "컴퓨터 제어");
     assert.equal(
       await run(
         '$("provider").querySelector("option[value=custom]").textContent',

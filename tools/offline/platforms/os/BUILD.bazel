@@ -1,0 +1,8 @@
+package(default_visibility = ["//visibility:public"])
+
+constraint_setting(name = "os")
+
+[constraint_value(
+    name = name,
+    constraint_setting = ":os",
+) for name in ["macos", "linux", "windows", "freebsd", "openbsd"]]

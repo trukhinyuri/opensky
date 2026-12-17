@@ -1,5 +1,5 @@
-sky.on("clear", () => document.body.replaceChildren());
-sky.on("mark", (s) => {
+marks.on("clear", () => document.body.replaceChildren());
+marks.on("mark", (s) => {
   const el = document.createElement("div");
   el.className = s.action;
   Object.assign(el.style, {
@@ -17,8 +17,8 @@ sky.on("mark", (s) => {
     el.append(line);
   }
   document.body.append(el);
-  if (s.action === "label") return placeLabel(el, s);
-  if (s.text) {
+  if (s.action === "label") placeLabel(el, s);
+  else if (s.text) {
     const label = document.createElement("span");
     label.dir = "auto";
     label.textContent = s.text;
@@ -28,4 +28,22 @@ sky.on("mark", (s) => {
     label.style.top =
       (b.top < 0 ? 8 - b.top : Math.min(0, innerHeight - b.bottom - 8)) + "px";
   }
+
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "erase";
+  close.ariaLabel = "Dismiss annotation";
+  const host = el.querySelector("span") || el;
+  el.append(close);
+  const origin = el.getBoundingClientRect();
+  const anchor = host.getBoundingClientRect();
+  close.style.left = Math.max(2, anchor.x - 6) - origin.x + "px";
+  close.style.top = Math.max(2, anchor.y - 6) - origin.y + "px";
+  close.addEventListener("mouseenter", () => marks.hover(true));
+  close.addEventListener("mouseleave", () => marks.hover(false));
+  close.addEventListener("click", () => {
+    el.remove();
+    marks.dismiss(!document.body.querySelector("div"));
+  });
 });
+window.addEventListener("blur", () => marks.hover(false));

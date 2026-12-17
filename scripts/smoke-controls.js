@@ -1,11 +1,10 @@
-// Exercise the isolated approval surface without reading the desktop, sending
-// input to a real app, or contacting a model.
-const { BrowserWindow, ipcMain, nativeImage } = require("electron");
+// Verify native-image patch matching with a synthetic frame, including
+// interruption while taking a second observation of the intended target.
+const { BrowserWindow, nativeImage } = require("electron");
 const assert = require("node:assert/strict");
-const { setTimeout: wait } = require("node:timers/promises");
-const { approve, patchMatches, reviewing } = require("../app/controls/review");
-
-module.exports = async function checkControls(bar) {
+const { patchMatches } = require("../app/controls/patch");
+const { Guard } = require("../app/controls/guard");
+module.exports = async function checkControls() {
   const step = { action: "click", x: 500, y: 500 };
   const image = (value) =>
     nativeImage
@@ -18,64 +17,29 @@ module.exports = async function checkControls(bar) {
   assert.equal(patchMatches(frame, frame, step), true);
   assert.equal(patchMatches(frame, image(0), step), false);
   assert.equal(patchMatches("", "", step), false);
-  const request = { frame, step, item: { name: "Test button" } };
-  for (const allow of [false, true]) {
-    const controller = new AbortController();
-    const approval = approve(
-      { ...request, signal: controller.signal },
-      (text) => text,
-    );
-    try {
-      let panel;
-      for (let i = 0; i < 120; i++) {
-        panel = BrowserWindow.getAllWindows().find(
-          (win) =>
-            win.webContents.getURL().endsWith("/review.html") &&
-            win.isVisible(),
-        );
-        if (panel) break;
-        await wait(25);
-      }
-      assert(panel, "Approval panel did not appear");
-      assert.equal(
-        await panel.webContents.executeJavaScript(
-          '!!(document.getElementById("preview").naturalWidth && document.getElementById("details").textContent.includes("Test button") && !window.sky)',
-        ),
-        true,
-      );
-      assert.equal(
-        await approve(
-          { ...request, signal: controller.signal },
-          (text) => text,
-        ),
-        false,
-      );
-      // Renderer script clicks and IPC from a different window cannot approve.
-      await panel.webContents.executeJavaScript(
-        'document.getElementById("allow").click()',
-      );
-      ipcMain.emit(
-        "opensky:review",
-        { sender: bar.webContents, senderFrame: bar.webContents.mainFrame },
-        true,
-      );
-      await wait(30);
-      assert(reviewing());
-      if (allow) {
-        ipcMain.emit(
-          "opensky:review",
-          {
-            sender: panel.webContents,
-            senderFrame: panel.webContents.mainFrame,
-          },
-          true,
-        );
-      } else controller.abort();
-      assert.equal(await approval, allow);
-      assert.equal(reviewing(), false);
-    } finally {
-      controller.abort();
-    }
-  }
-  console.log("Action review isolation, approval and cancellation passed");
+  const resized = nativeImage
+    .createFromBitmap(Buffer.alloc(480 * 140 * 4, 255), {
+      width: 480,
+      height: 140,
+    })
+    .toDataURL();
+  assert.equal(patchMatches(frame, resized, step), false);
+  assert.equal(patchMatches(frame, "data:image/jpeg;base64,AA==", step), false);
+  let current = frame;
+  const initial = BrowserWindow.getAllWindows();
+  const guard = new Guard({
+    access: { close() {} },
+    bounds: () => null,
+    read: async () => current,
+    patchMatches,
+  });
+  await guard.observe(frame);
+  const target = await guard.before(step, async () => {});
+  await guard.recheck(target, step);
+  current = image(0);
+  await assert.rejects(guard.recheck(target, step), /target changed/);
+  assert.deepEqual(BrowserWindow.getAllWindows(), initial);
+  console.log(
+    "Stable targets, changed targets and absence of review windows passed",
+  );
 };

@@ -2,8 +2,6 @@ const {
   app,
   BrowserWindow,
   globalShortcut,
-  dialog,
-  Notification,
   ipcMain,
   screen,
   desktopCapturer,
@@ -47,25 +45,25 @@ const {
   liveModels,
   defaults,
 } = require("./providers");
-const { Updates } = require("./updates");
 const { permissions, requestMicrophone } = require("./permissions");
+const {
+  actionSpeed,
+  speeds,
+  ShortcutBinding,
+  writePreferences,
+} = require("./preferences");
+const { makeGlass } = require("./glass");
+const { LaunchVoice, muteSession } = require("./voice-lifecycle");
 const { compact, BarBounds } = require("./bar-bounds");
 const { Visibility, watchActiveWindow } = require("./visibility");
-const { Guard, needsReview } = require("./controls/guard");
+const { Guard, requiresSnapshot } = require("./controls/guard");
 const { platformAccess } = require("./controls/platform");
 const { pointTarget } = require("./controls/map");
-const {
-  approve,
-  patchMatches,
-  reviewing,
-  reviewCount,
-} = require("./controls/review");
-const {
-  pointerMode,
-  movedDuringAction,
-  watchMovement,
-  alignWindowsPointer,
-} = require("./input-guard");
+const { patchMatches } = require("./controls/patch");
+const { pointerMode, watchMovement } = require("./input-guard");
+const { executeBatch } = require("./controls/execute");
+const { barChannels, ownsFrame } = require("./channels");
+const barIPC = barChannels(ipcMain, () => bar);
 const { language, translate } = require("./i18n");
 let locale = "en";
 const tr = (text, values) => translate(locale, text, values);
@@ -113,7 +111,7 @@ async function account(login) {
     if (auth === client) auth = null;
   }
 }
-ipcMain.handle("account", (_, login) => account(login));
+barIPC.handle("account", (_, login) => account(login));
 const shortcuts = new LocalCommands();
 const linux = process.platform === "linux";
 const driver = linux ? require("./linux").linux() : require("./native");
@@ -136,14 +134,28 @@ let bar,
   stopActiveWatch;
 let config = {},
   configPath,
-  shortcut;
+  shortcut,
+  binding,
+  glass,
+  displayId,
+  compactVoice = false;
 const ui = (name, data) =>
   bar && !bar.isDestroyed() && bar.webContents.send("ui", name, data);
 const status = (text) => ui("status", text);
-const primary = () => screen.getPrimaryDisplay();
+const launchVoice = new LaunchVoice({
+  enabled: () => config.onboarded && config.autoListen && !voice && !busy,
+  visible: () => bar.isVisible() && !showingSettings,
+  start: () => ui("autoListen"),
+});
+barIPC.on("initialized", () => launchVoice.ready("renderer"));
+// Keep the window, capture, AX and pointer in the same coordinate space.
+const primary = () =>
+  screen.getAllDisplays().find((d) => d.id === displayId) ||
+  screen.getPrimaryDisplay();
 const apiKey = () => readKey(provider(), config, safeStorage);
 const guard = new Guard({
   access: platformAccess(),
+  owner: () => glass?.frontmost?.() ?? null,
   bounds: () => {
     if (
       driver.hypr ||
@@ -159,43 +171,20 @@ const guard = new Guard({
   },
   showLabel: mark,
   read: () => media("frame"),
-  approve: (proposal) => approve(proposal, tr, locale),
   patchMatches,
 });
 const permissionState = () =>
   permissions(process.platform, systemPreferences, driver.hypr);
-const updates = new Updates({
-  tr,
-  app,
-  dialog,
-  shell,
-  Notification,
-  busy: () => busy || voice,
-  beforeRestart: () => stop(),
-  progress: (text) => {
-    tray?.setToolTip(text || (voice ? listeningTip() : "Opensky"));
-    ui("updateProgress", text);
-  },
-});
-ipcMain.handle("checkUpdates", () => updates.check());
-// Like update checks, pointer tolerance is available without a provider.
-ipcMain.handle("pointerMode", (_, mode) => {
+barIPC.handle("pointerMode", (_, mode) => {
   if (mode !== pointerMode(mode)) throw Error("Unknown pointer tolerance.");
   const next = { ...config, pointerMode: mode };
-  fs.writeFileSync(configPath, JSON.stringify(next), { mode: 0o600 });
+  writePreferences(configPath, next);
   config = next;
-});
-ipcMain.handle("automaticUpdates", (_, enabled) => {
-  const next = { ...config, automaticUpdates: enabled === true };
-  fs.writeFileSync(configPath, JSON.stringify(next), { mode: 0o600 });
-  config = next;
-  updates.schedule(next.automaticUpdates);
 });
 function settings() {
   return {
     version: app.getVersion(),
     packaged: app.isPackaged,
-    automaticUpdates: !!config.automaticUpdates,
     provider: provider(),
     locale,
     fallbackProvider: availableKey(config) || "gemini",
@@ -207,7 +196,14 @@ function settings() {
     language: languageCode(config.language),
     languages: languageCatalog(),
     preferences: config.preferences || "",
-    slow: !!config.slow,
+    actionSpeed: actionSpeed(config),
+    glass: !!glass,
+    displayId: primary().id,
+    displays: screen.getAllDisplays().map(({ id, label, size }, i) => ({
+      id,
+      name: label || "Display " + (i + 1),
+      size,
+    })),
     shareControls: config.shareControls === true,
     pointerMode: pointerMode(config.pointerMode),
     speed: config.speed || "",
@@ -220,7 +216,7 @@ function settings() {
     permissions: permissionState(),
   };
 }
-ipcMain.handle("gatewayModels", async (_, id) => {
+barIPC.handle("gatewayModels", async (_, id) => {
   const [models, speech] = await Promise.all([
     id === "vercel" ? gatewayModels().catch(() => []) : [],
     ready("whisper").then(
@@ -231,7 +227,7 @@ ipcMain.handle("gatewayModels", async (_, id) => {
   return { models, speech };
 });
 let routerList;
-ipcMain.handle("routerModels", async () => {
+barIPC.handle("routerModels", async () => {
   routerList = await catalog();
   return routerList;
 });
@@ -239,7 +235,7 @@ const openMicrophone = () =>
   shell.openExternal(
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
   );
-ipcMain.handle("permissions", async (_, action) => {
+barIPC.handle("permissions", async (_, action) => {
   if (action === "input" && mac) {
     systemPreferences.isTrustedAccessibilityClient(true);
     if (!systemPreferences.isTrustedAccessibilityClient(false))
@@ -255,13 +251,10 @@ ipcMain.handle("permissions", async (_, action) => {
     await requestMicrophone(systemPreferences, openMicrophone);
   if (action === "mic" && process.platform === "win32")
     shell.openExternal("ms-settings:privacy-microphone");
-  if (action === "help" && linux)
-    shell.openExternal(
-      "https://github.com/saadkamal/opensky/blob/main/docs/linux.md",
-    );
+
   return permissionState();
 });
-ipcMain.handle("testScreen", async () => {
+barIPC.handle("testScreen", async () => {
   if (driver.hypr) {
     const output = await driver.monitor();
     if (!(await driver.screenshot(output.name)).length)
@@ -270,11 +263,17 @@ ipcMain.handle("testScreen", async () => {
   }
   return false;
 });
-const layout = new BarBounds();
+let layout = new BarBounds();
 let showingSettings = false;
 function position(height) {
   bar.setBounds(
-    layout.place(primary().workArea, null, height, showingSettings),
+    layout.place(
+      primary().workArea,
+      null,
+      height,
+      showingSettings,
+      compactVoice,
+    ),
   );
 }
 function show() {
@@ -299,36 +298,65 @@ async function release() {
   bar.blur();
   if (previous) driver.focus?.(previous);
 }
+const hardStop = "CommandOrControl+Shift+.";
+const speakKey = "CommandOrControl+D";
+function releaseStopKeys() {
+  if (globalShortcut.isRegistered("Escape"))
+    globalShortcut.unregister("Escape");
+  if (globalShortcut.isRegistered(hardStop))
+    globalShortcut.unregister(hardStop);
+  if (globalShortcut.isRegistered(speakKey))
+    globalShortcut.unregister(speakKey);
+  escapeTime = 0;
+}
 function watchEscape() {
+  if (voice && !globalShortcut.isRegistered(speakKey))
+    globalShortcut.register(speakKey, () => {
+      if (voice) ui("voiceMode");
+    });
+  if (!globalShortcut.isRegistered(hardStop))
+    globalShortcut.register(hardStop, () => stop());
   if (!globalShortcut.isRegistered("Escape"))
     globalShortcut.register("Escape", () => {
+      if (bar.isFocused()) {
+        ui("escape");
+        return;
+      }
       const now = Date.now();
       if (now - escapeTime < 1000) {
         stop();
-        bar.hide();
-      } else {
-        stop();
-        watchEscape();
-        clearTimeout(escapeTimer);
-        escapeTimer = setTimeout(() => {
-          if (!busy && !voice) globalShortcut.unregister("Escape");
-        }, 1050);
-        status(tr("Paused · Esc again to close"));
+        return;
       }
       escapeTime = now;
+      clearTimeout(escapeTimer);
+      escapeTimer = setTimeout(() => {
+        escapeTime = 0;
+      }, 1000);
     });
+}
+function hide() {
+  stop();
+  if (bar && !bar.isDestroyed()) bar.hide();
+}
+function toggle() {
+  if (bar.isVisible() && !showingSettings) hide();
+  else if (showingSettings && bar.isVisible()) ui("back");
+  else show();
+}
+function showSettings() {
+  show();
+  ui("settings");
 }
 function cancel() {
   guard.reset();
   disarm();
   epoch++;
+  for (const pending of requests.values()) pending(null, "Cancelled");
   ui("cancel");
-  if (overlay && !overlay.isDestroyed()) {
-    overlay.hide();
-    overlay.webContents.send("clear");
-  }
+  clearOverlay();
 }
 function stop(message = "") {
+  launchVoice.cancel();
   shortcuts.reset();
   clearTimeout(idleTimer);
   clearTimeout(escapeTimer);
@@ -338,7 +366,7 @@ function stop(message = "") {
   voice = busy = false;
   visibility?.restore();
   tray?.setToolTip("Opensky");
-  globalShortcut.unregister("Escape");
+  releaseStopKeys();
   ui("reset");
   status(message);
 }
@@ -358,7 +386,7 @@ function finish(message) {
   status(message);
   ui("busy", false);
   if (!voice) {
-    globalShortcut.unregister("Escape");
+    releaseStopKeys();
     ui("release");
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => {
@@ -378,6 +406,7 @@ function disarm() {
 function arm() {
   disarm();
   const moved = watchMovement(config.pointerMode);
+  const startKeys = driver.keyCount?.();
   let reading = false;
   const id = (monitor = setInterval(
     async () => {
@@ -394,7 +423,12 @@ function arm() {
       }
       if (id !== monitor) return;
       if (bar.isDestroyed()) return disarm();
-      if (moved(current) || driver.typing() || bar.isFocused()) {
+      if (
+        moved(current) ||
+        driver.typing() ||
+        bar.isFocused() ||
+        (startKeys != null && driver.keyCount() !== startKeys)
+      ) {
         live?.interrupt();
         finish(tr("Paused · You took control"));
       }
@@ -404,8 +438,10 @@ function arm() {
 }
 let requestId = 0;
 const requests = new Map();
-ipcMain.on("result", (_, id, value, error) => requests.get(id)?.(value, error));
+barIPC.on("result", (_, id, value, error) => requests.get(id)?.(value, error));
 async function media(kind, arg) {
+  if (mac && systemPreferences.getMediaAccessStatus("screen") === "denied")
+    throw Error(tr("Allow screen access in Settings to use the display."));
   if (driver.hypr && kind !== "record") {
     const output = await driver.monitor();
     let img = nativeImage.createFromBuffer(
@@ -444,18 +480,34 @@ async function media(kind, arg) {
     ui("media", { id, kind, arg });
   });
 }
+function ignoreOverlay() {
+  if (!overlay || overlay.isDestroyed()) return;
+  overlay.setIgnoreMouseEvents(true, linux ? {} : { forward: true });
+}
+function clearOverlay() {
+  clearTimeout(clearMarks);
+  if (!overlay || overlay.isDestroyed()) return;
+  ignoreOverlay();
+  overlay.hide();
+  overlay.webContents.send("clear");
+}
+ipcMain.on("markHover", (event, active) => {
+  if (!ownsFrame(overlay, event) || !overlay.isVisible()) return;
+  if (active === true) overlay.setIgnoreMouseEvents(false);
+  else ignoreOverlay();
+});
+ipcMain.on("markDismiss", (event, empty) => {
+  if (!ownsFrame(overlay, event)) return;
+  if (empty === true) clearOverlay();
+  else ignoreOverlay();
+});
 function mark(s) {
   if (!overlay || overlay.isDestroyed()) return;
   if (!overlay.isVisible()) overlay.setBounds(primary().bounds);
   overlay.showInactive();
   overlay.webContents.send("mark", s);
   clearTimeout(clearMarks);
-  clearMarks = setTimeout(() => {
-    if (!overlay.isDestroyed()) {
-      overlay.hide();
-      overlay.webContents.send("clear");
-    }
-  }, 7000);
+  clearMarks = setTimeout(clearOverlay, 15000);
 }
 async function openProgram(name) {
   if (folders.includes(name)) {
@@ -483,8 +535,7 @@ async function openProgram(name) {
 let executing;
 async function act(steps, localOnly = false) {
   validate(steps);
-  if (executing === epoch || reviewing())
-    throw Error("Paused · Another action is pending.");
+  if (executing === epoch) throw Error("Paused · Another action is pending.");
   const token = (executing = epoch);
   try {
     return await execute(steps, localOnly);
@@ -497,178 +548,51 @@ async function execute(steps, localOnly) {
   if (!localOnly) shortcuts.reset();
   const token = epoch;
   const bounds = driver.hypr ? await driver.monitor() : primary().bounds;
-  const mode = pointerMode(config.pointerMode);
-  let last = await cursor(),
-    result = "";
-  const check = async (reviewed = false) => {
-    const current = await cursor();
-    if (reviewed) last = current;
-    if (token !== epoch) throw Error("Cancelled");
-    if (
-      movedDuringAction(mode, last, current) ||
-      bar.isFocused() ||
-      driver.typing()
-    )
-      throw Error("Paused · You took control");
-    return current;
-  };
-  for (const [index, step] of steps.entries()) {
-    let s = step;
-    const a = s.action;
-    if (token !== epoch) throw Error("Cancelled");
-    const pointerInput = a.includes("click") || a === "scroll";
-    let observed;
-    if (!["label", "line", "box", "open", "record"].includes(a))
-      observed = await check();
-    status(tr(a.replaceAll("_", " ") + "…"));
-    // Approval may move the pointer. Preserve the original destination for
-    // model clicks that omitted a position. Explicit built-in commands keep
-    // their existing behavior, including the local scroll shortcut.
-    if (!localOnly && a.includes("click") && s.x == null) {
-      const x = ((last.x - bounds.x) * 1000) / bounds.width,
-        y = ((last.y - bounds.y) * 1000) / bounds.height;
-      if (!(x >= 0 && y >= 0 && x < 1000 && y < 1000))
-        throw Error("Pointer outside the primary display.");
-      s = { ...s, x, y };
-    }
-    const before = localOnly ? {} : await guard.before(s, check);
-    if (token !== epoch) throw Error("Cancelled");
-    const verify = async () => {
-      if (localOnly) return;
-      if (token !== epoch) throw Error("Cancelled");
-      const feedback = await guard.after(s, index < steps.length - 1);
-      if (feedback) result = [result, feedback].filter(Boolean).join(" ");
-    };
-    if (before.pressed) {
-      await delay(55);
-      await verify();
-      if (guard.unverified) break;
-      continue;
-    }
-    if (["label", "box", "line"].includes(a)) {
-      mark(s);
-      continue;
-    }
-    if (a === "copy_region") {
-      const data = await media("crop", s);
-      await check();
-      const prefix = "data:image/png;base64,";
-      if (!data.startsWith(prefix)) throw Error("Expected a PNG screenshot");
-      const image = new Blob(
-        [Buffer.from(data.slice(prefix.length), "base64")],
-        {
-          type: "image/png",
-        },
-      );
-      await clipboard.write([new ClipboardItem({ "image/png": image })]);
-      result = localOnly ? tr("Screenshot copied") : "Screenshot copied";
-      continue;
-    }
-    if (a === "record") {
-      const data = await media("record", s.seconds);
-      if (token !== epoch) return;
+  return executeBatch(steps, {
+    localOnly,
+    bounds,
+    driver,
+    guard,
+    cursor,
+    screen,
+    visibility,
+    clearOverlay,
+    mode: pointerMode(config.pointerMode),
+    pace: speeds[actionSpeed(config)],
+    active: () => token === epoch,
+    focused: () => bar.isFocused(),
+    canControl: () =>
+      !mac || systemPreferences.isTrustedAccessibilityClient(false),
+    status: (text) => status(tr(text)),
+    tr,
+    mark,
+    media,
+    openProgram,
+    copy: (image) =>
+      clipboard.write([new ClipboardItem({ "image/png": image })]),
+    record: async (data) => {
       const file = path.join(
         app.getPath("videos"),
         "Opensky-" + Date.now() + ".webm",
       );
       await fs.promises.writeFile(file, Buffer.from(data));
-      result = localOnly
+      return localOnly
         ? tr("Saved {file}", { file })
         : "Saved " + path.basename(file);
-      continue;
-    }
-    if (a === "open") {
-      await openProgram(s.text);
-      if (!localOnly) await delay(220);
-      await verify();
-      if (guard.unverified) break;
-      continue;
-    }
-    if (a === "wait") {
-      await delay(400);
-      continue;
-    }
-    if (mac && !systemPreferences.isTrustedAccessibilityClient(false))
-      throw Error("Allow Accessibility in Settings to control apps.");
-    if (s.x != null && (a === "move" || pointerInput)) {
-      const p = {
-        x:
-          bounds.x +
-          Math.min(bounds.width - 1, Math.round((s.x * bounds.width) / 1000)),
-        y:
-          bounds.y +
-          Math.min(bounds.height - 1, Math.round((s.y * bounds.height) / 1000)),
-      };
-      const start = last;
-      const frames = config.slow ? 16 : 1;
-      for (let i = 1; i <= frames; i++) {
-        await check();
-        last = {
-          x: Math.round(start.x + ((p.x - start.x) * i) / frames),
-          y: Math.round(start.y + ((p.y - start.y) * i) / frames),
-        };
-        await driver.move(
-          mac || driver.hypr ? last : screen.dipToScreenPoint(last),
-        );
-        if (frames > 1) await delay(12);
-      }
-      if (a.includes("click")) await delay(15);
-      if (
-        a.includes("click") ||
-        (a === "scroll" && process.platform === "win32")
-      )
-        observed = await check();
-    }
-    if (pointerInput) {
-      if (visibility.park(last)) {
-        await delay(35);
-        observed = await check();
-      }
-      if (process.platform === "win32")
-        alignWindowsPointer(last, observed, screen, driver.move, mode);
-    }
-    if (a.includes("click")) {
-      if (!localOnly) {
-        await guard.recheck(before, s);
-        const current = await check();
-        if (process.platform === "win32")
-          alignWindowsPointer(last, current, screen, driver.move, mode);
-      }
-      await driver.click(
-        last,
-        a === "right_click" ? "right" : "left",
-        a === "double_click" ? 2 : 1,
-      );
-    }
-    if (a === "scroll") {
-      await check();
-      await driver.scroll(s.dy);
-    }
-    if (a === "press") {
-      // Otherwise our global stop shortcut intercepts Escape before it
-      // reaches the active app (e.g. leaving a text box in Excalidraw).
+    },
+    press: async (text) => {
+      // A model Escape goes to the active app and never eats the Stop key.
       const sendEscape =
-        s.text.trim().toLowerCase() === "escape" &&
+        text.trim().toLowerCase() === "escape" &&
         globalShortcut.isRegistered("Escape");
       if (sendEscape) globalShortcut.unregister("Escape");
       try {
-        await driver.press(s.text);
+        await driver.press(text);
       } finally {
         if (sendEscape && token === epoch && (busy || voice)) watchEscape();
       }
-    }
-    if (a === "type") {
-      for (const chunk of linux ? [s.text] : s.text.match(/.{1,60}/gsu)) {
-        await check();
-        await driver.type(chunk);
-        await delay(12);
-      }
-    }
-    if (!localOnly) await delay(config.slow ? 250 : 55);
-    await verify();
-    if (guard.unverified) break;
-  }
-  return result;
+    },
+  });
 }
 function configured() {
   return Boolean(config.provider || availableKey(config));
@@ -706,7 +630,7 @@ function connect() {
   }[mode];
   let settled;
   function prepare() {
-    if (visibility.park()) {
+    if (!mac && visibility.park()) {
       tray.setToolTip(voice ? listeningTip() : tr("Opensky · Working"));
       settled = delay(55);
     }
@@ -730,7 +654,7 @@ function connect() {
       guard.observe(frame, share && config.shareControls === true),
     point: (text) => guard.point(text, config.language),
     act: (steps, localOnly) =>
-      act(steps, !!localOnly && !steps.some((s) => needsReview(s))),
+      act(steps, !!localOnly && !steps.some((s) => requiresSnapshot(s))),
     done: finish,
     preview: () => visibility?.restore(),
     error: (message) => {
@@ -754,26 +678,24 @@ function connect() {
       // Keep the sharing indicator and Stop button visible between commands.
       if (background !== true) prepare();
       await settled;
-      if (token !== epoch || reviewing()) return "";
-      const count = reviewCount();
+      if (token !== epoch) return "";
       const frame =
         (background !== true && guard.takeFrame()) || (await media("frame"));
-      return token === epoch && count === reviewCount() && !reviewing()
-        ? frame
-        : "";
+      return token === epoch ? frame : "";
     },
     arm,
   }));
 }
-ipcMain.handle("settings", settings);
-ipcMain.handle("localModels", (_, id) => discover(id));
-ipcMain.handle("localSetup", () => localSetup());
-ipcMain.handle("localGuide", () =>
-  shell.openExternal(
-    "https://github.com/saadkamal/opensky/blob/main/docs/local.md",
+barIPC.handle("settings", settings);
+barIPC.handle("localModels", (_, id) => discover(id));
+barIPC.handle("localSetup", () => localSetup());
+barIPC.handle("speechReady", () =>
+  ready("whisper").then(
+    () => true,
+    () => false,
   ),
 );
-ipcMain.handle("getKey", (_, id) => {
+barIPC.handle("getKey", (_, id) => {
   if (id === "vercel")
     return shell.openExternal(
       "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys&title=AI+Gateway+API+Keys",
@@ -785,19 +707,31 @@ ipcMain.handle("getKey", (_, id) => {
   if (id === "api")
     return shell.openExternal("https://platform.openai.com/api-keys");
 });
-ipcMain.handle("save", (_, prefs) => {
+barIPC.handle("save", (_, prefs) => {
   const next = saveConfig(config, prefs, safeStorage);
   if (prefs.provider === "openrouter") {
     const entry = routerList?.find((m) => m.id === prefs.model);
     next.routerAudio = entry?.audio ?? prefs.model === defaults.openrouter;
     if (!next.routerAudio) next.autoListen = false;
   }
-  fs.writeFileSync(configPath, JSON.stringify(next), { mode: 0o600 });
+  const nextDisplay = screen
+    .getAllDisplays()
+    .find((d) => d.id === prefs.displayId);
+  if (nextDisplay) next.displayId = nextDisplay.id;
+  if (prefs.shortcut && prefs.shortcut !== shortcut) {
+    next.shortcut = prefs.shortcut;
+    binding.change(prefs.shortcut, () => writePreferences(configPath, next));
+    shortcut = binding.active;
+  } else writePreferences(configPath, next);
   config = next;
   stop();
+  if (nextDisplay && nextDisplay.id !== displayId) {
+    displayId = nextDisplay.id;
+    position(bar.getBounds().height);
+  }
   return settings();
 });
-ipcMain.on("resize", (event, height, settings) => {
+barIPC.on("resize", (event, height, settings, voiceOnly, surfaces) => {
   if (
     !bar ||
     bar.isDestroyed() ||
@@ -807,37 +741,101 @@ ipcMain.on("resize", (event, height, settings) => {
   )
     return;
   showingSettings = settings;
+  compactVoice = voiceOnly === true;
   const bounds = bar.getBounds();
-  const area = screen.getDisplayMatching(bounds).workArea;
-  const next = layout.place(area, bounds, height, settings);
+  const next = layout.place(
+    primary().workArea,
+    bounds,
+    height,
+    settings,
+    compactVoice,
+  );
   if (Object.keys(next).some((key) => next[key] !== bounds[key]))
     bar.setBounds(next);
+  if (glass && !glass(surfaces)) {
+    glass = null;
+    ui("portable");
+  }
 });
-ipcMain.on("stop", () => stop());
-ipcMain.on("hide", () => {
+barIPC.on("drag", (event, phase) => {
+  if (event.sender !== bar?.webContents || showingSettings || bar.isDestroyed())
+    return;
+  const point = screen.getCursorScreenPoint();
+  if (phase === "cancel") {
+    layout.dragging = null;
+    return;
+  }
+  if (phase === "begin") layout.begin(bar.getBounds(), point);
+  else if (phase === "move") {
+    const next = layout.move(point);
+    if (next) bar.setPosition(next.x, next.y);
+  } else if (phase === "end" && layout.dragging) {
+    const current = bar.getBounds();
+    const display = screen.getDisplayMatching(current);
+    if (display.id !== displayId && (busy || voice)) stop();
+    displayId = display.id;
+    const anchor = layout.snap(display.workArea, current);
+    const nextBounds = layout.place(
+      display.workArea,
+      null,
+      current.height,
+      false,
+      compactVoice,
+    );
+    bar.setBounds(
+      nextBounds,
+      mac && !systemPreferences.getAnimationSettings().prefersReducedMotion,
+    );
+    try {
+      const next = { ...config, anchor, displayId };
+      writePreferences(configPath, next);
+      config = next;
+    } catch {
+      status(tr("Could not save the panel position."));
+    }
+  }
+});
+barIPC.on("stop", () => stop());
+barIPC.on("hide", hide);
+barIPC.on("mute", () => {
+  if (!voice) return;
+  const client = live;
+  live = null;
+  muteSession(client);
   stop();
-  if (!bar.isDestroyed()) bar.hide();
+  ui("muted");
 });
-ipcMain.on("audio", (_, bytes) => {
-  if (voice && !reviewing()) live?.audio(bytes);
+barIPC.on("audio", (_, bytes) => {
+  if (voice && bytes instanceof ArrayBuffer && bytes.byteLength <= 8192)
+    live?.audio(bytes);
 });
-ipcMain.handle("voice", async (_, automatic = false) => {
+barIPC.handle("voice", async (_, automatic = false) => {
   const requested = epoch;
-  if (
-    (["studio", "ollama", "vercel", "custom"].includes(provider()) ||
-      (provider() === "chatgpt" && config.localVoice)) &&
-    !whisperLanguage(config.language)
-  )
+  const localSpeech =
+    ["studio", "ollama", "vercel", "custom"].includes(provider()) ||
+    (provider() === "chatgpt" && config.localVoice);
+  if (localSpeech && !whisperLanguage(config.language))
     throw Error(
       "Whisper cannot transcribe this language. Use text or change your connection or language.",
     );
   if (provider() === "api" && !apiKey())
     throw Error("Add an OpenAI API key in Settings first.");
-  if (mac)
-    await requestMicrophone(
-      systemPreferences,
-      automatic ? null : openMicrophone,
-    );
+  if (
+    automatic &&
+    (!bar.isVisible() ||
+      (mac &&
+        systemPreferences.getMediaAccessStatus("microphone") !== "granted"))
+  )
+    return;
+  // A voice attempt always probes the service afresh. Do not ask macOS
+  // for a microphone when a necessary local recognizer is unavailable.
+  if (localSpeech) {
+    await ready("whisper").catch(() => {
+      throw Error(tr("Start local Whisper, then try the microphone again."));
+    });
+  }
+  if (requested !== epoch) return;
+  if (mac) await requestMicrophone(systemPreferences, null);
   if (requested !== epoch) return;
   let client;
   try {
@@ -847,7 +845,7 @@ ipcMain.handle("voice", async (_, automatic = false) => {
     throw e;
   }
   if (requested !== epoch) return;
-  if (client.voiceReady) {
+  if (client.voiceReady && (!localSpeech || provider() === "chatgpt")) {
     watchEscape();
     ui("busy", true);
     status(
@@ -871,10 +869,14 @@ ipcMain.handle("voice", async (_, automatic = false) => {
   tray.setToolTip(listeningTip());
   watchEscape();
   status(tr("Listening…"));
-  return { capture: !driver.hypr, rate: client.rate || 24000 };
+  return {
+    capture:
+      !driver.hypr && (!!liveModels[provider()] || provider() === "minicpm"),
+    rate: client.rate || 24000,
+  };
 });
 // Prepare the local CLI during typing. No microphone, frames or prompt are sent.
-ipcMain.on("warm", () => {
+barIPC.on("warm", () => {
   if (!configured() || provider() !== "chatgpt" || live || busy || voice)
     return;
   try {
@@ -902,8 +904,9 @@ ipcMain.on("warm", () => {
     if (/Codex CLI/.test(e.message)) ui("reconnect");
   }
 });
-ipcMain.on("command", async (_, input) => {
-  if (!input.trim()) return;
+barIPC.on("command", async (_, input) => {
+  if (typeof input !== "string" || !input.trim()) return;
+  if (Buffer.byteLength(input) > 8192) return ui("tooLong", input);
   const step = shortcuts.match(input, config.language);
   const target = !step && pointTarget(input, config.language);
   if (!step && !configured() && !target) {
@@ -922,7 +925,7 @@ ipcMain.on("command", async (_, input) => {
     if (token !== epoch) return;
 
     if (step) {
-      if (!["label", "open", "record"].includes(step.action)) await delay(35);
+      if (!["label", "record"].includes(step.action)) await delay(35);
       if (token !== epoch) return;
       const result = await act([step], true);
       if (token === epoch) {
@@ -956,6 +959,65 @@ ipcMain.on("command", async (_, input) => {
     if (token === epoch) stop(e.message);
   }
 });
+function createMenus() {
+  const settingsItem = {
+    label: tr("Settings…"),
+    accelerator: "CommandOrControl+,",
+    click: showSettings,
+  };
+  const stopItem = { label: tr("Stop Opensky"), click: () => stop() };
+  const items = [
+    {
+      label: "Opensky",
+      submenu: [
+        { role: "about" },
+        { type: "separator" },
+        settingsItem,
+        { type: "separator" },
+        ...(mac
+          ? [
+              { role: "services" },
+              { type: "separator" },
+              { role: "hideOthers" },
+              { role: "unhide" },
+            ]
+          : []),
+        { role: "quit" },
+      ],
+    },
+    { role: "editMenu" },
+    {
+      label: "View",
+      submenu: [
+        { label: tr("Show Opensky"), click: show },
+        { label: tr("Hide Opensky"), click: hide },
+      ],
+    },
+    {
+      label: "Session",
+      submenu: [
+        { label: tr("Stop Opensky and Hide Composer"), click: hide },
+        {
+          label: tr("Stop Voice"),
+          click: () => {
+            if (voice) stop();
+          },
+        },
+        stopItem,
+      ],
+    },
+    { role: "windowMenu" },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(items));
+  if (mac)
+    app.dock?.setMenu(
+      Menu.buildFromTemplate([
+        { label: tr("Show Opensky"), click: show },
+        settingsItem,
+        stopItem,
+      ]),
+    );
+}
 function windowFor(file, options) {
   const win = new BrowserWindow({
     frame: false,
@@ -966,13 +1028,17 @@ function windowFor(file, options) {
     alwaysOnTop: true,
     skipTaskbar: true,
     webPreferences: {
-      preload: path.join(__dirname, "preload.js"),
+      preload: path.join(
+        __dirname,
+        file === "overlay" ? "overlay-preload.js" : "preload.js",
+      ),
       sandbox: true,
       contextIsolation: true,
       backgroundThrottling: false,
     },
     ...options,
   });
+  if (mac) win.setContentProtection(true);
   win.setAlwaysOnTop(true, "floating");
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -989,7 +1055,6 @@ function cleanup() {
   clearTimeout(idleTimer);
   clearTimeout(escapeTimer);
   clearTimeout(clearMarks);
-  updates.schedule(false);
   live?.close();
   live = null;
   auth?.close();
@@ -1026,29 +1091,52 @@ else
         }
       },
     );
+    layout = new BarBounds(config.anchor);
+    displayId =
+      screen.getAllDisplays().find((d) => d.id === config.displayId)?.id ||
+      screen.getPrimaryDisplay().id;
     overlay = windowFor("overlay", { focusable: false, ...primary().bounds });
-    overlay.setIgnoreMouseEvents(true);
+    ignoreOverlay();
     bar = windowFor("bar", {
       ...compact,
       ...(mac ? { type: "panel" } : {}),
     });
     visibility = new Visibility(bar);
+    glass = makeGlass(bar, app.isPackaged);
+    bar.webContents.on("context-menu", (_, params) => {
+      if (
+        params.isEditable &&
+        showingSettings &&
+        params.inputFieldType === "password"
+      )
+        return;
+      Menu.buildFromTemplate([
+        ...(params.isEditable
+          ? [
+              { role: "cut" },
+              { role: "copy" },
+              { role: "paste" },
+              { role: "selectAll" },
+              { type: "separator" },
+            ]
+          : []),
+        {
+          label: tr("Settings…"),
+          click: showSettings,
+          accelerator: "CommandOrControl+,",
+        },
+        { label: tr("Stop"), click: () => stop(), enabled: voice || busy },
+        { label: tr("Hide Opensky"), click: hide },
+      ]).popup({ window: bar });
+    });
     position(compact.height);
     if (process.platform === "win32")
       stopActiveWatch = watchActiveWindow(bar, () => {
         previous = driver.active();
       });
-    const toggle = () => {
-      if (bar.isFocused()) {
-        stop();
-        bar.hide();
-      } else show();
-    };
-    shortcut = globalShortcut.register("Control+Space", toggle)
-      ? "Ctrl + Space"
-      : globalShortcut.register("Alt+Space", toggle)
-        ? "Alt + Space"
-        : tr("Tray only");
+    binding = new ShortcutBinding(globalShortcut, toggle);
+    shortcut = binding.start(config.shortcut);
+    createMenus();
     tray = new Tray(
       nativeImage
         .createFromPath(path.join(__dirname, "../assets/tray.png"))
@@ -1058,14 +1146,13 @@ else
     tray.setContextMenu(
       Menu.buildFromTemplate([
         { label: tr("Show Opensky"), click: show },
+        { label: tr("Settings…"), click: showSettings },
         { label: tr("Stop"), click: () => stop() },
-        { label: tr("Check for Updates…"), click: () => updates.check() },
         { type: "separator" },
         { label: tr("Quit Opensky"), click: () => app.quit() },
       ]),
     );
     tray.on("click", show);
-    updates.schedule(config.automaticUpdates);
     app.on("activate", show);
     app.on("second-instance", (_, argv) => {
       if (argv.includes("--stop")) {
@@ -1073,12 +1160,22 @@ else
         if (!bar.isDestroyed()) bar.hide();
       } else show();
     });
-    screen.on("display-metrics-changed", () => {
+    const displayChanged = () => {
       if (bar.isDestroyed()) return;
-      if (busy || reviewing()) stop(tr("Display changed. Ask again."));
+      if (busy || voice) stop(tr("Display changed. Ask again."));
+      displayId = primary().id;
       position(bar.getBounds().height);
+    };
+    screen.on("display-metrics-changed", displayChanged);
+    screen.on("display-removed", displayChanged);
+    bar.webContents.on("render-process-gone", () => {
+      stop();
+      if (!bar.isDestroyed()) bar.reload();
     });
-    bar.once("ready-to-show", show);
+    bar.once("ready-to-show", () => {
+      show();
+      launchVoice.ready("window");
+    });
     bar.on("closed", () => {
       cleanup();
       app.quit();

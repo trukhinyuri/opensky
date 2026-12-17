@@ -1,18 +1,18 @@
 {
   "name": "opensky",
   "productName": "Opensky",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "description": "Control your desktop by voice or text",
   "author": "Saad Kamal and Opensky contributors",
   "main": "app/main.js",
   "scripts": {
-    "start": "node scripts/start.js",
-    "test": "node --test",
-    "pack": "electron-builder --dir",
-    "dist": "electron-builder",
-    "smoke": "node scripts/start.js scripts/smoke.js",
-    "check": "prettier --check app scripts test package.json && node --test",
+    "start": "bazel run //:opensky",
+    "test": "bazel test //...",
+    "pack": "bazel build //:release",
+    "dist": "bash tools/idea.sh release",
+    "smoke": "bazel test //:ui --nocache_test_results",
+    "check": "prettier --check app scripts test tools/*.js package.json && bazel test //...",
     "audit:deps": "node scripts/check-dependencies.js && npm audit --include=dev --include=optional --include=peer --audit-level=moderate && npm audit signatures",
     "dist:linux": "electron-builder --linux AppImage --x64 --publish never --config.appImage.artifactName='Opensky-${version}-linux-x64.${ext}' && electron-builder --linux tar.gz --x64 --publish never",
     "test:chatgpt": "node scripts/start.js scripts/check-chatgpt.js",
@@ -25,7 +25,12 @@
     "assets": "node scripts/assets.js",
     "demo-previews": "node scripts/start.js scripts/demo-previews.js",
     "screenshots": "node scripts/start.js scripts/screenshots.js",
-    "costs": "node scripts/costs.js"
+    "costs": "node scripts/costs.js",
+    "build": "bazel build //:opensky",
+    "start:electron": "node scripts/start.js",
+    "test:node": "node --test test/*.test.js",
+    "pack:electron": "electron-builder --dir --publish never",
+    "dist:electron": "electron-builder --publish never"
   },
   "build": {
     "appId": "app.opensky.desktop",
@@ -54,7 +59,8 @@
         "\\.(pak|bin|dat|car|asar|icns)$"
       ],
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "Opensky listens while voice control is active."
+        "NSMicrophoneUsageDescription": "Opensky listens while voice control is active.",
+        "NSScreenCaptureUsageDescription": "Opensky uses the selected screen to answer questions and work in your apps."
       },
       "files": [
         "app/**",

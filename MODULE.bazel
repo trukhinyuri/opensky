@@ -1,0 +1,11 @@
+module(name = "opensky", version = "0.8.0")
+
+# Use the version already provisioned for this checkout. Nothing is installed
+# by a build, test, or run action.
+runtime = use_repo_rule("//:build.bzl", "electron_runtime")
+runtime(name = "electron_runtime")
+
+# Self-contained host definitions for this desktop-only workspace. The only
+# shell program needed by the built-in test wrapper is a single source file.
+local_path_override(module_name = "platforms", path = "tools/offline/platforms")
+local_path_override(module_name = "rules_shell", path = "tools/offline/rules_shell")

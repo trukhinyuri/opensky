@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { validate } = require("../app/commands");
-const { Guard, needsReview } = require("../app/controls/guard");
+const { Guard, requiresSnapshot } = require("../app/controls/guard");
 const { controlMap, hints, hit, cleanName } = require("../app/controls/map");
 const { Access } = require("../app/controls/platform");
 const { saveConfig } = require("../app/providers");
@@ -21,7 +21,6 @@ const noop = async () => {};
 function setup({
   snapshot = () => view(button),
   screen = [],
-  allow = true,
   press = () => true,
   matches = () => true,
 } = {}) {
@@ -44,10 +43,6 @@ function setup({
     ),
     read: async () => screen.shift() ?? "before",
     patchMatches: (a, b) => a === b,
-    approve: async (proposal) => {
-      events.push("ask");
-      return typeof allow === "function" ? allow(proposal) : allow;
-    },
     showLabel: (s) => events.push(s),
     delay: noop,
   });
@@ -202,38 +197,39 @@ test("Chinese pointing leaves ambiguous, stale and compound requests alone", asy
   assert.equal(await guard.point("指出静音按钮", "fr"), false);
   assert.equal(reads, 0);
 });
-test("centered navigation buttons require approval before native activation", async () => {
+test("centered navigation buttons activate once after local verification", async () => {
   const { guard, events } = setup({ screen: ["before", "after"] });
   await guard.observe("before");
   assert.deepEqual(await guard.before(click, noop), { pressed: true });
-  assert.deepEqual(events, ["ask", "press"]);
+  assert.deepEqual(events, ["press"]);
   assert.match(await guard.after(click, false), /screen changed/);
   assert.equal(guard.takeFrame(), "after");
   assert.equal(guard.takeFrame(), null);
+});
+test("pointer actions use their original coordinates without opening a dialog", async () => {
   for (const step of [
-    click,
     { ...click, x: 509 },
     { ...click, action: "double_click" },
+    { ...click, action: "right_click" },
   ]) {
-    const { guard, events } = setup({ allow: false });
+    const { guard, events } = setup();
     await guard.observe("before");
-    await assert.rejects(guard.before(step, noop), /cancelled/);
-    assert.deepEqual(events, ["ask"]);
+    const target = await guard.before(step, noop);
+    assert.equal(target.frame, "before");
+    await guard.recheck(target, step);
+    assert.deepEqual(events, ["matches"]);
   }
 });
-test("an approval applies once to the original target and cannot come from model text", async () => {
-  const { guard, events } = setup({
-    snapshot: () => view({ ...button, name: "Send" }),
-    allow: false,
-  });
+test("model confirmation text cannot override local target verification", async () => {
+  const { guard, events } = setup({ screen: ["changed"] });
   await guard.observe("before");
   await assert.rejects(
     guard.before({ ...click, confirmed: true, text: "approved" }, noop),
-    /cancelled/,
+    /target changed/,
   );
-  assert.deepEqual(events, ["ask"]);
+  assert.deepEqual(events, []);
   for (const name of ["Send", "Buy now", "Delete", "Confirm", "Post", "전송"])
-    assert(needsReview(click, { ...button, name, x: 500, y: 500 }));
+    assert(requiresSnapshot(click, { ...button, name, x: 500, y: 500 }));
   for (const step of [
     { action: "press", text: "enter" },
     { action: "press", text: "primary+shift+enter" },
@@ -242,10 +238,10 @@ test("an approval applies once to the original target and cannot come from model
     { action: "record" },
     click,
   ])
-    assert(needsReview(step));
-  assert(!needsReview({ action: "scroll", dy: 100 }));
+    assert(requiresSnapshot(step));
+  assert(!requiresSnapshot({ action: "scroll", dy: 100 }));
 });
-test("if an approved target changes, or a native press fails, never retry with the pointer", async () => {
+test("if an observed target changes, or a native press fails, never retry with the pointer", async () => {
   for (const options of [
     { screen: ["changed"] },
     { press: () => false },
@@ -261,7 +257,7 @@ test("if an approved target changes, or a native press fails, never retry with t
     });
     await guard.observe("before");
     await assert.rejects(guard.before(click, noop), /Paused/);
-    assert.deepEqual(events, options.screen ? ["ask"] : ["ask", "press"]);
+    assert.deepEqual(events, options.screen ? [] : ["press"]);
   }
 });
 test("a fresh patch is checked at the raw click even if the app lacks controls", async () => {
@@ -272,7 +268,7 @@ test("a fresh patch is checked at the raw click even if the app lacks controls",
   await guard.observe("before");
   const result = await guard.before(click, noop);
   await assert.rejects(guard.recheck(result, click), /changed/);
-  assert.deepEqual(events, ["ask"]);
+  assert.deepEqual(events, []);
 });
 test("no progress stops a dependent batch and blocks even a slightly shifted repeat of a native press", async () => {
   const { guard, events } = setup();
@@ -292,7 +288,7 @@ test("no progress stops a dependent batch and blocks even a slightly shifted rep
     guard.before({ ...click, x: 501 }, noop),
     /no visible effect/,
   );
-  assert.deepEqual(events, ["ask", "press"]);
+  assert.deepEqual(events, ["press"]);
   guard.reset();
   assert.equal(guard.unverified, false);
 });
@@ -305,19 +301,19 @@ test("a late screen update is sampled once without sending more input", async ()
   assert.match(await guard.after(click, false), /screen changed/);
   await guard.before(click, noop);
   assert.match(await guard.after(click, false), /screen changed/);
-  assert.deepEqual(events, ["ask", "press", "ask", "press"]);
+  assert.deepEqual(events, ["press", "press"]);
 });
-test("cancellation discards pending approval and verification", async () => {
+test("cancellation discards pending checks and verification", async () => {
   const { guard, events } = setup({
     snapshot: () => view({ ...button, name: "Pay" }),
-    allow: () => {
-      guard.reset();
-      return true;
-    },
   });
   await guard.observe("before");
+  guard.read = () => {
+    guard.reset();
+    return "before";
+  };
   await assert.rejects(guard.before(click, noop), { name: "AbortError" });
-  assert.deepEqual(events, ["ask"]);
+  assert.deepEqual(events, []);
   await guard.observe("before");
   guard.read = () => {
     guard.reset();
@@ -342,6 +338,6 @@ test("timeouts cancel a slow native request and discard its late result", async 
 test("open aliases resolve to listed programs and still run without review", () => {
   for (const text of ["Safari", "Google Chrome", "Finder", "System Settings"]) {
     const [step] = validate([{ action: "open", text }]);
-    assert.equal(needsReview(step), false, text);
+    assert.equal(requiresSnapshot(step), false, text);
   }
 });
