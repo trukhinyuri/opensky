@@ -1,6 +1,7 @@
 """Local, native multi-platform builds. Host SDK outputs never enter a shared cache."""
 
-load("@rules_python//python:defs.bzl", "py_binary", "py_test")
+
+load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
 
 _PLATFORMS = {
     "macos": ["x86_64", "aarch64"],
@@ -89,12 +90,13 @@ def _platforms():
 def _check(name, check, host, component = "product", artifact = None, manual = False):
     py_test(
         name = name,
-        srcs = _CODE,
-        main = "ide_build/driver.py",
-        imports = ["ide_build"],
+        main_module = "driver",
         legacy_create_init = 0,
-        deps = ["@rules_python//python/runfiles"],
-        data = [":product_sources", ":source_index"] + ([artifact] if artifact else []),
+        deps = [":candidate_driver"],
+        # The contract and builder must coexist in one analysis graph.
+        data = [":product_sources", ":source_index"] + (
+            [":candidate_builder"] if check == "contract" else []
+        ) + ([artifact] if artifact else []),
         args = [
             check,
             "$(rlocationpath :source_index)",
@@ -119,11 +121,9 @@ def _build(name, variant, component, host):
     )
     py_binary(
         name = name,
-        srcs = _CODE,
-        main = "ide_build/driver.py",
-        imports = ["ide_build"],
+        main_module = "driver",
         legacy_create_init = 0,
-        deps = ["@rules_python//python/runfiles"],
+        deps = [":candidate_driver"],
         data = [":" + output],
         args = ["inspect", "$(rlocationpath :%s)" % output, variant, component],
         tags = ["manual", "local"],
@@ -131,6 +131,15 @@ def _build(name, variant, component, host):
 
 def product_targets(inputs, components, parent_inputs = False):
     """Build artifacts, check a candidate, and expose each component separately."""
+    # Compile the Python modules once per configuration. Every binary and
+    # test shares their owner, even when Bazel analyzes many targets together.
+    py_library(
+        name = "candidate_driver",
+        srcs = _CODE,
+        imports = ["ide_build"],
+        deps = ["@rules_python//python/runfiles"],
+        visibility = ["//visibility:private"],
+    )
     host = _platforms()
     host_arg = select({
         ":is_" + system + "_" + cpu: [system + "-" + cpu]
@@ -141,11 +150,9 @@ def product_targets(inputs, components, parent_inputs = False):
     _index(name = "source_index", srcs = [":product_sources"], parent_inputs = parent_inputs)
     py_binary(
         name = "candidate_builder",
-        srcs = _CODE,
-        main = "ide_build/driver.py",
-        imports = ["ide_build"],
+        main_module = "driver",
         legacy_create_init = 0,
-        deps = ["@rules_python//python/runfiles"],
+        deps = [":candidate_driver"],
         tags = ["manual"],
     )
     for variant in ["dev", "release", "latest"]:
