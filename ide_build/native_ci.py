@@ -114,6 +114,53 @@ def file_sha(path):
     return value.hexdigest()
 
 
+def select_macos_sdk():
+    """The macOS 15 hosted images default to Xcode 16, which lacks the Glass headers."""
+    developer = Path("/Applications/Xcode_26.3.app/Contents/Developer")
+    env = {**os.environ, "DEVELOPER_DIR": str(developer)}
+    env.pop("SDKROOT", None)
+
+    def xcrun(option):
+        return subprocess.check_output(["/usr/bin/xcrun", "--sdk", "macosx", option],
+                                       env=env, text=True, timeout=30).strip()
+
+    version = xcrun("--show-sdk-version")
+    check(re.fullmatch(r"26\.\d+(?:\.\d+)?", version), "Expected a macOS 26 SDK for NSGlassEffectView")
+    sdk = Path(xcrun("--show-sdk-path"))
+    check(sdk.is_absolute() and sdk.resolve().is_relative_to(developer.resolve()) and sdk.is_dir(),
+          "The selected SDK belongs to a different Xcode installation")
+    os.environ.update(DEVELOPER_DIR=str(developer), SDKROOT=str(sdk))
+    print("Xcode 26.3, macOS SDK", version, flush=True)
+
+
+def linux_sandbox_inventory():
+    """Only collect runner capability flags. Never run helpers or change any permissions."""
+    import stat
+    inventory = {}
+    for name, path in (
+        ("electron", ROOT / "node_modules/electron/dist/chrome-sandbox"),
+        ("chrome", Path("/opt/google/chrome/chrome-sandbox")),
+        ("chromium", Path("/usr/lib/chromium/chrome-sandbox")),
+    ):
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            inventory[name] = "absent"
+        except OSError:
+            inventory[name] = "unknown"
+        else:
+            inventory[name] = {"regular": stat.S_ISREG(info.st_mode),
+                               "root_owned": info.st_uid == info.st_gid == 0,
+                               "mode_4755": stat.S_IMODE(info.st_mode) == 0o4755}
+    for name in ("apparmor_restrict_unprivileged_userns", "unprivileged_userns_clone"):
+        try:
+            value = (Path("/proc/sys/kernel") / name).read_text(encoding="ascii").strip()
+            inventory[name] = value if value in ("0", "1") else "unknown"
+        except OSError:
+            inventory[name] = "unavailable"
+    print("Linux sandbox inventory", json.dumps(inventory, sort_keys=True), flush=True)
+
+
 def labels():
     units = ["plugin_" + item.replace("-", "_") for item in COMPONENTS]
     candidates = ["dev", "release", "latest"]
@@ -208,6 +255,7 @@ def run():
 
     def step(name, function):
         check(name in STEPS and name not in results["steps"], "Unexpected check")
+        print("Starting native stage", name, flush=True)
         results["steps"][name] = "incomplete"
         try:
             function()
@@ -247,6 +295,8 @@ def run():
         bazel_check("test", *component_tests)
 
     def native_coverage():
+        if os_name == "linux":
+            linux_sandbox_inventory()
         proc = subprocess.run(["node", "ide_build/unit-coverage.cjs"], cwd=ROOT, text=True,
                               stdout=subprocess.PIPE, check=False)
         lines = [s for s in proc.stdout.splitlines() if s.startswith('{"node"')]
@@ -264,7 +314,12 @@ def run():
         # A platform-only skip is resolved exclusively by the six-host aggregate.
 
     step("contract", lambda: bazel_check("test", "//:build_contract"))
-    step("build", lambda: bazel_check("build", *["//:" + name + "_archive" for name in candidates]))
+    def build_all():
+        if os_name == "macos":
+            select_macos_sdk()
+        bazel_check("build", *["//:" + name + "_archive" for name in candidates])
+
+    step("build", build_all)
     step("inspect", inspect)
     step("tests", lambda: bazel_check("test", "//:project_tests"))
     if component_tests:

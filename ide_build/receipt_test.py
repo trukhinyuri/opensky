@@ -3,7 +3,7 @@ import copy
 import os
 import sys
 import unittest
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from unittest.mock import patch
 
 # The portable target stores both reviewed sources together in an external runfile tree.
@@ -93,6 +93,34 @@ class GateTests(unittest.TestCase):
             records[2]["trigger"].update(changes)
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 self.validate(records)
+
+    def test_mac_sdk_is_selected_without_changing_the_system_default(self):
+        class DarwinPath(PurePosixPath):
+            def resolve(self):
+                return self
+
+            def is_dir(self):
+                return True
+
+        developer = "/Applications/Xcode_26.3.app/Contents/Developer"
+        sdk = developer + "/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.2.sdk"
+        with patch.dict(os.environ, {"SDKROOT": "old-sdk"}), patch.object(
+                ci.subprocess, "check_output", side_effect=["26.2\n", sdk + "\n"]
+        ) as lookup, patch.object(ci, "Path", DarwinPath):
+            ci.select_macos_sdk()
+            self.assertEqual(os.environ["DEVELOPER_DIR"], developer)
+            self.assertEqual(os.environ["SDKROOT"], sdk)
+            self.assertEqual(lookup.call_count, 2)
+            for call in lookup.call_args_list:
+                self.assertEqual(call.kwargs["env"]["DEVELOPER_DIR"], developer)
+                self.assertNotIn("SDKROOT", call.kwargs["env"])
+
+    def test_unusable_sdk_fails_before_packaging(self):
+        for replies in [["15.5"], ["unknown"], ["26.2", "/tmp/unrelated.sdk"]]:
+            with self.subTest(replies=replies), patch.object(
+                ci.subprocess, "check_output", side_effect=replies
+            ), self.assertRaises(ValueError):
+                ci.select_macos_sdk()
 
     def test_all_axes(self):
         self.assertEqual(len(self.receipts), 6)

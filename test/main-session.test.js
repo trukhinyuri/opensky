@@ -3,7 +3,7 @@
 // profiles, system permissions, network or user input are shared with the host.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { EventEmitter } = require("node:events");
+const { EventEmitter, once } = require("node:events");
 const { setImmediate: tick } = require("node:timers/promises");
 const os = require("node:os"),
   path = require("node:path"),
@@ -38,7 +38,12 @@ async function boot(t, profile = custom) {
     getPath: () => directory,
     quit() {},
   });
+  const media = new EventEmitter();
   const state = {
+    nextFrame: () =>
+      once(media, "frame", { signal: AbortSignal.timeout(5000) }).then(
+        ([frame]) => frame,
+      ),
     requests: [],
     keys: 0,
     windows: {},
@@ -93,8 +98,11 @@ async function boot(t, profile = custom) {
         send: (channel, kind, data) => {
           if (channel !== "ui") return;
           state.events.push({ kind, data });
-          if (kind === "media" && !state.holdFrame)
-            queueMicrotask(() => send("result", data.id, picture));
+          if (kind === "media") {
+            media.emit("frame", data);
+            if (!state.holdFrame)
+              queueMicrotask(() => send("result", data.id, picture));
+          }
         },
       });
     }
@@ -152,6 +160,8 @@ async function boot(t, profile = custom) {
     }
   }
   const driver = {
+    // Windows polls the foreground owner while the synthetic bar is hidden.
+    active: () => null,
     typing: () => false,
     keyCount: () => state.keys,
     click: () => state.input.push("click"),
@@ -278,9 +288,11 @@ test("a real typed IPC request pairs only the selected frame, then releases capt
 test("Stop cancels a pending capture and rejects a delayed result from that frame", async (t) => {
   const s = await boot(t);
   s.holdFrame = true;
+  // Non-macOS capture waits for the panel to disappear. Synchronize with IPC.
+  const next = s.nextFrame();
   const command = s.send("command", "Look at the sample");
-  await tick();
-  const id = s.ui("media").at(-1).data.id;
+  const { id } = await next;
+  assert.equal(id, s.ui("media").at(-1).data.id);
   s.send("stop");
   await command;
   s.send("result", id, picture);
@@ -469,8 +481,10 @@ test("one gateway tool response is applied once and followed with the observed f
 test("Stop remains effective while a screen update is awaited and a shortcut is registered", async (t) => {
   const s = await boot(t);
   s.holdFrame = true;
+  const next = s.nextFrame();
   const pending = s.send("command", "Read the sample");
-  await tick();
+  const { id } = await next;
+  assert.equal(id, s.ui("media").at(-1).data.id);
   s.bar.focus();
   s.shortcuts.get("Escape")();
   assert.equal(s.ui("escape").length, 1);

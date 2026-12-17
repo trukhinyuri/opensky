@@ -15,7 +15,13 @@ function loadAdapter(file, platform, imports, globals = {}) {
     __dirname: path.resolve(__dirname, "..", "app"),
     Buffer,
     performance,
-    process: { platform, pid: 1500, env: {}, resourcesPath: "/example" },
+    process: {
+      platform,
+      pid: 1500,
+      env: {},
+      resourcesPath: "/example",
+      ...globals.process,
+    },
     require(name) {
       assert.ok(Object.hasOwn(imports, name), "Disallowed module: " + name);
       return imports[name];
@@ -367,13 +373,23 @@ function accessibilityFixture(faults = {}) {
       return true;
     },
   };
-  const { createAdapter } = loadAdapter("controls/mac.js", "mock", {
+  const library = {
+    func: (signature) => api[signature.match(/(\w+)\(/)[1]],
+  };
+  const dependencies = {
     "node:crypto": require("node:crypto"),
     "./map": require("../app/controls/map"),
-  });
-  const adapter = createAdapter({
-    func: (signature) => api[signature.match(/(\w+)\(/)[1]],
-  });
+  };
+  const adapter = faults.lifecycle
+    ? loadAdapter(
+        "controls/mac.js",
+        "darwin",
+        { ...dependencies, koffi: { load: () => library } },
+        { process: faults.lifecycle },
+      )
+    : loadAdapter("controls/mac.js", "mock", dependencies).createAdapter(
+        library,
+      );
   return {
     processID,
     app,
@@ -956,4 +972,22 @@ test("a failed AX match and a cancelled press return false without replaying inp
     delete faults.onRelease;
     f.adapter.dispose();
   }
+});
+
+test("Darwin binding registers one exit listener and disposes its retained window once", () => {
+  const events = new EventEmitter();
+  const releases = [];
+  const f = accessibilityFixture({
+    lifecycle: { once: events.once.bind(events) },
+    onRelease: (ref) => releases.push(ref),
+  });
+  assert.equal(events.listenerCount("exit"), 1);
+  assert.ok(f.adapter.snapshot().window);
+  const n = releases.length;
+  events.emit("exit");
+  events.emit("exit");
+  assert.equal(events.listenerCount("exit"), 0);
+  assert.equal(releases.length, n + 1);
+  assert.equal(releases.at(-1), f.win);
+  assert.equal(f.presses(), 0);
 });

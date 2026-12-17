@@ -41,27 +41,16 @@ def materialize(root, index, from_runfiles):
 
 
 def isolated_environment(work):
-    # Only SDK locations and standard OS search paths are inherited by compilers.
-    allowed = ("PATH", "PATHEXT", "SystemRoot", "SYSTEMROOT", "WINDIR", "COMSPEC", "ProgramFiles",
-               "ProgramFiles(x86)", "ProgramW6432", "INCLUDE", "LIB", "LIBPATH", "WindowsSdkDir",
-               "VCINSTALLDIR", "DEVELOPER_DIR", "SDKROOT", "GOROOT", "GOMODCACHE", "CARGO_HOME",
-               "RUSTUP_HOME", "ELECTRON_CACHE", "ELECTRON_BUILDER_CACHE", "OPENSKY_ELECTRON_ZIP")
+    # Bazel may hide USERPROFILE on Windows. Electron inputs are declared
+    # explicitly and the test needs no account home or user package manager.
+    allowed = ("PATH", "PATHEXT", "SystemRoot", "SYSTEMROOT", "WINDIR", "COMSPEC",
+               "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "DEVELOPER_DIR",
+               "SDKROOT", "ELECTRON_CACHE", "ELECTRON_BUILDER_CACHE", "OPENSKY_ELECTRON_ZIP")
     env = {key: os.environ[key] for key in allowed if os.environ.get(key)}
-    # Bazel deliberately gives tests a synthetic HOME. Only derive SDK/cache
-    # paths from the account directory. Product profiles stay under work/.
-    if os.name == "posix":
-        import pwd
-        base = Path(pwd.getpwuid(os.getuid()).pw_dir)
-    else:
-        base = Path(os.environ.get("USERPROFILE") or Path.home())
-    cargo = Path(env.get("CARGO_HOME") or base / ".cargo")
-    search = [env.get("PATH", os.defpath), str(cargo / "bin"), str(base / ".bun" / "bin")]
+    search = [env.get("PATH", os.defpath)]
     if os.name != "nt":
         search += ["/opt/homebrew/bin", "/usr/local/bin"]
     env["PATH"] = os.pathsep.join(search)
-    for key, default in (("CARGO_HOME", base / ".cargo"), ("RUSTUP_HOME", base / ".rustup"),
-                         ("GOMODCACHE", base / "go" / "pkg" / "mod")):
-        env.setdefault(key, str(default))
     for key, child in (("HOME", "home"), ("USERPROFILE", "home"), ("TMPDIR", "temp"),
                        ("TMP", "temp"), ("TEMP", "temp"), ("LOCALAPPDATA", "local"),
                        ("APPDATA", "roaming"), ("XDG_CONFIG_HOME", "config"),

@@ -601,3 +601,28 @@ test("an Escape dispatch re-arms Stop only while the same request remains active
     assert.equal(r.shortcuts.has("Escape"), false);
   }
 });
+
+test("macOS permissions are checked independently for bounds, input and each frame", async () => {
+  const r = await desktop("darwin", {}, { trusted: true });
+  const display = r.screen.getPrimaryDisplay();
+  assert.deepEqual(r.calls.guard.bounds(), display.bounds);
+  const client = r.context.connect();
+  await client.act([{ action: "wait" }], true);
+  assert.equal(r.calls.batch.canControl(), true);
+  r.state.trusted = false;
+  assert.equal(r.calls.batch.canControl(), false);
+  assert.equal(r.calls.guard.bounds(), null);
+  r.state.screen = "denied";
+  await assert.rejects(r.calls.guard.read(), /screen access/i);
+  assert.equal(r.signals("media").length, 0);
+  r.state.screen = "granted";
+  const frame = r.calls.guard.read();
+  const request = r.signals("media").at(-1);
+  assert.equal(request.kind, "frame");
+  const cancelled = assert.rejects(frame, /Cancelled/);
+  r.send("stop");
+  await cancelled;
+  r.send("result", request.id, "unused");
+  assert.equal(r.signals("media").length, 1);
+  r.app.emit("will-quit");
+});
