@@ -1348,3 +1348,76 @@ test("local discovery reports transcription readiness separately from model avai
     assert.equal(answer.error, "");
   }
 });
+
+for (const outcome of [
+  "silence",
+  "spoken shortcut",
+  "cancelled shortcut",
+  "point",
+  "cancelled point",
+  "cancelled miss",
+]) {
+  test(
+    "local chat recognition handles " +
+      outcome +
+      " without another screen or request",
+    async () => {
+      const Chat = require("../app/chat-completions");
+      const trace = [];
+      const controller = new AbortController();
+      const step = { action: "scroll", dy: 40 };
+      const shortcut = outcome.endsWith("shortcut");
+      const { calls, options } = fixture({
+        shortcuts: {
+          match(text) {
+            trace.push(["match", text]);
+            return shortcut ? step : null;
+          },
+          completed(action) {
+            trace.push(["completed", action]);
+          },
+        },
+        async act(steps, localOnly) {
+          trace.push(["act", steps[0].action, localOnly]);
+          if (outcome === "cancelled shortcut") controller.abort();
+          return "Scrolled";
+        },
+        async point(text) {
+          trace.push(["point", text]);
+          if (outcome.startsWith("cancelled")) controller.abort();
+          return outcome !== "cancelled miss";
+        },
+        async frame() {
+          trace.push("forbidden capture");
+          throw new Error("unexpected frame");
+        },
+      });
+      const chat = new Chat(null, options, async () => {
+        trace.push("forbidden request");
+        throw new Error("unexpected request");
+      });
+      chat.speech.useLocalTranscription(async () => {
+        trace.push("transcript");
+        return outcome === "silence" ? "" : "fixture";
+      });
+      await chat.ask(null, "data:audio/wav;base64,AA==", { controller });
+      const expected = ["transcript"];
+      if (outcome !== "silence") expected.push(["match", "fixture"]);
+      if (shortcut) expected.push(["act", "scroll", true]);
+      if (outcome === "spoken shortcut") expected.push(["completed", step]);
+      if (!shortcut && outcome !== "silence")
+        expected.push(["point", "fixture"]);
+      assert.deepEqual(trace, expected);
+      const messages = {
+        silence: ["Listening…"],
+        "spoken shortcut": ["Scrolled"],
+        point: ["Marked"],
+      };
+      assert.deepEqual(calls.answers, messages[outcome] || []);
+      assert.deepEqual(calls.failures, []);
+      assert.deepEqual(chat.history, []);
+      assert.equal(controller.signal.aborted, outcome.startsWith("cancelled"));
+      chat.close();
+    },
+  );
+}

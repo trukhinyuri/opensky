@@ -141,6 +141,21 @@ class Workspace:
 
 
 def contract(ws):
+    from evidence import windows_architecture
+    for number, expected in ((0x014C, "x86_32"), (0x8664, "x86_64"),
+                             (0x01C4, "arm"), (0xAA64, "aarch64")):
+        for reported in ("", expected):
+            require(windows_architecture(0, number, reported) == expected, "Native Windows evidence")
+    for process_id, native_id, reported in (
+        (0x8664, 0xAA64, "x86_64"), (0x014C, 0x8664, ""), (0, 0, ""),
+        (0, 0xFFFF, "aarch64"), (0, 0x8664, "aarch64"), (0, 0xAA64, "x86_64"),
+    ):
+        try:
+            windows_architecture(process_id, native_id, reported)
+        except ValueError:
+            continue
+        raise AssertionError("Conflicting or unsupported Windows evidence passed")
+    print("Windows machine contract: 8 accepted and 6 rejected", flush=True)
     from evidence import binary_platform, summarize_go, summarize_lcov
     import struct
     from zipfile import ZipFile

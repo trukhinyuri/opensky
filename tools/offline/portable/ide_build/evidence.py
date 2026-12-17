@@ -30,6 +30,36 @@ def local_path(name):
     return p
 
 
+def windows_architecture(process_machine, native_machine, reported):
+    """A worker label cannot establish that the current process is native."""
+    known = {0x014C: "x86_32", 0x8664: "x86_64", 0x01C4: "arm", 0xAA64: "aarch64"}
+    require(native_machine in known, "Unrecognized native Windows machine type")
+    require(process_machine == 0, "An emulated Windows Python cannot verify a native build")
+    detected = known[native_machine]
+    require(not reported or reported == detected, "Windows architecture evidence disagrees")
+    return detected
+
+
+def native_windows_ids():
+    # IsWow64Process2 reports both the emulation state and the native PE machine.
+    # It does not depend on the optional PROCESSOR_* variables in a Bazel action.
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32.dll", use_last_error=True)
+    current = kernel.GetCurrentProcess
+    current.argtypes = []
+    current.restype = wintypes.HANDLE
+    identify = kernel.IsWow64Process2
+    identify.argtypes = [wintypes.HANDLE, ctypes.POINTER(ctypes.c_ushort), ctypes.POINTER(ctypes.c_ushort)]
+    identify.restype = wintypes.BOOL
+    process_machine = ctypes.c_ushort()
+    native_machine = ctypes.c_ushort()
+    if not identify(current(), ctypes.byref(process_machine), ctypes.byref(native_machine)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return process_machine.value, native_machine.value
+
+
 def host():
     system = {"Darwin": "macos", "Linux": "linux", "Windows": "windows"}.get(platform.system())
     require(system, "A native macOS, Linux or Windows system is required")
@@ -37,6 +67,9 @@ def host():
     cpu = {"amd64": "x86_64", "x64": "x86_64", "arm64": "aarch64", "i386": "x86_32",
            "i686": "x86_32", "x86": "x86_32", "armv7l": "armv7", "armv6l": "armv6",
            "ppc64el": "ppc64le", "loong64": "loongarch64"}.get(machine, machine)
+    if system == "windows":
+        process_machine, native_machine = native_windows_ids()
+        cpu = windows_architecture(process_machine, native_machine, cpu)
     require(cpu, "Cannot determine the native architecture")
     return system + "-" + cpu
 

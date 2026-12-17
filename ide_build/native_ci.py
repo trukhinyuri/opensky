@@ -236,8 +236,11 @@ def run():
     sha = current_commit()
     axis = os.environ["CI_PLATFORM"]
     os_name = {"Darwin": "macos", "Linux": "linux", "Windows": "windows"}[platform.system()]
-    cpu = {"amd64": "x86_64", "arm64": "aarch64"}.get(platform.machine().lower(), platform.machine().lower())
-    check(axis == os_name + "-" + cpu, "Native machine differs from matrix entry")
+    # Use the same independent host identification in the job and in each
+    # disposable Bazel action. No matrix label is used as an architecture fallback.
+    sys.path.insert(0, str(PORTABLE / "ide_build"))
+    from evidence import host
+    check(axis == host(), "Native machine differs from matrix entry")
     check(os.getenv("RUNNER_ARCH", "").lower() == MATRIX[axis][1].split("-")[-1], "Runner architecture mismatch")
     check(tracked_clean(), "Source changed during dependency setup")
     directory = Path(os.environ["CI_RECEIPTS"])
@@ -332,7 +335,6 @@ def run():
     def release_readiness():
         # Reopen the release candidate after smoke tests and verify every member
         # against the hashes recorded by the portable build for this exact input.
-        sys.path.insert(0, str(PORTABLE / "ide_build"))
         from evidence import inspect as inspect_archive
         check("inputs" in results and "release" in results["archives"], "No verified release archive")
         output = Path(subprocess.check_output([bazel, "info", "--config=" + axis, "bazel-bin"],
