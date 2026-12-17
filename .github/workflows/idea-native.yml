@@ -1,0 +1,136 @@
+name: opensky native verification
+
+on:
+  push:
+    branches: ["codex/ci-opensky-1216"]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+  merge_group:
+    types: [checks_requested]
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  GIT_CONFIG_COUNT: "1"
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: "false"
+  PYTHONDONTWRITEBYTECODE: "1"
+  RUSTUP_AUTO_INSTALL: "0"
+  CARGO_LLVM_COV_SETUP: "no"
+  CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+jobs:
+  native:
+    name: opensky / ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - runner: macos-15
+            platform: macos-aarch64
+            arch: arm64
+            triple: aarch64-apple-darwin
+          - runner: macos-15-intel
+            platform: macos-x86_64
+            arch: x64
+            triple: x86_64-apple-darwin
+          - runner: ubuntu-24.04
+            platform: linux-x86_64
+            arch: x64
+            triple: x86_64-unknown-linux-gnu
+          - runner: ubuntu-24.04-arm
+            platform: linux-aarch64
+            arch: arm64
+            triple: aarch64-unknown-linux-gnu
+          - runner: windows-2025
+            platform: windows-x86_64
+            arch: x64
+            triple: x86_64-pc-windows-msvc
+          - runner: windows-11-arm
+            platform: windows-aarch64
+            arch: arm64
+            triple: aarch64-pc-windows-msvc
+    env:
+      CI_PLATFORM: ${{ matrix.platform }}
+      CI_RUNNER: ${{ matrix.runner }}
+      CI_RECEIPTS: ${{ github.workspace }}/out/native-evidence
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: "3.14"
+          architecture: ${{ matrix.arch }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "26.14.0"
+          package-manager-cache: false
+          architecture: ${{ matrix.arch }}
+      - name: Require native Node and install from the lockfile
+        run: npm ci --no-fund --no-audit
+      - name: Prepare the pinned runtime archive without starting Electron
+        run: python ide_build/ci_electron.py
+      - name: Prepare a virtual display for Linux
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb libgtk-3-0t64 libnss3 libasound2t64 libgbm1
+      - uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab
+        with:
+          bazelisk-version: "1.28.1"
+          cache-save: false
+          module-root: tools/offline/portable
+      - name: Pre-fetch locked Bazel tools on the disposable runner
+        working-directory: tools/offline/portable
+        run: bazel fetch --repository_disable_download=false //:candidate_builder //:build_contract
+      - name: Reject missing and stale host evidence before running the matrix
+        run: python ide_build/receipt_test.py
+      - name: Execute the native contract and record each result
+        run: python ide_build/native_ci.py run
+      - name: Preserve verification evidence only
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-${{ github.sha }}-${{ github.run_attempt }}-${{ matrix.platform }}
+          path: |
+            out/native-evidence/receipt.json
+            out/native-evidence/coverage.json
+          if-no-files-found: error
+          retention-days: 7
+
+  gate:
+    name: opensky / native verification
+    needs: native
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CI_RECEIPTS: ${{ github.workspace }}/out/native-evidence
+      MATRIX_RESULT: ${{ needs.native.result }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: "3.14"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "26.14.0"
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: native-${{ github.sha }}-${{ github.run_attempt }}-*
+          path: out/native-evidence
+          merge-multiple: false
+      - name: Require successful receipts from this attempt and exact commit
+        run: python ide_build/native_ci.py aggregate

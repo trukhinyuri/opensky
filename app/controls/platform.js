@@ -88,15 +88,17 @@ class Access {
       () => controller.abort(),
       this.limit ?? (method === "snapshot" ? 310 : 520),
     );
+    let outcome;
     try {
       const result = await this.adapter[method]({ ...target, signal });
-      return signal.aborted ? null : result;
+      outcome = signal.aborted ? null : result;
     } catch {
-      return null;
+      outcome = null;
     } finally {
       clearTimeout(timer);
       if (this.pending === controller) this.pending = null;
     }
+    return outcome;
   }
 }
 

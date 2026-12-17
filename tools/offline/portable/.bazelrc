@@ -1,0 +1,50 @@
+# Isolated build. Respect the host project's offline policy.
+common --repository_disable_download
+# Inherit SDK paths only. Keep host-dependent products local.
+build --jobs=2
+build --color=no
+build --curses=no
+build --noshow_progress
+build --symlink_prefix=/
+test --nocache_test_results
+test --test_output=errors
+test --local_test_jobs=1
+build --action_env=PATH
+test --test_env=PATH
+build --action_env=SystemRoot
+test --test_env=SystemRoot
+build --action_env=PATHEXT
+test --test_env=PATHEXT
+build --action_env=ELECTRON_CACHE
+test --test_env=ELECTRON_CACHE
+build --action_env=ELECTRON_BUILDER_CACHE
+test --test_env=ELECTRON_BUILDER_CACHE
+build --action_env=OPENSKY_ELECTRON_ZIP
+test --test_env=OPENSKY_ELECTRON_ZIP
+build --action_env=DEVELOPER_DIR
+test --test_env=DEVELOPER_DIR
+build --action_env=SDKROOT
+test --test_env=SDKROOT
+
+# These profiles select a matching native executor. A foreign host must never pass as that executor.
+build:macos-x86_64 --platforms=//:host_macos_x86_64
+build:macos-aarch64 --platforms=//:host_macos_aarch64
+build:linux-x86_64 --platforms=//:host_linux_x86_64
+build:linux-aarch64 --platforms=//:host_linux_aarch64
+build:linux-x86_32 --platforms=//:host_linux_x86_32
+build:linux-arm --platforms=//:host_linux_arm
+build:linux-armv6 --platforms=//:host_linux_armv6
+build:linux-armv7 --platforms=//:host_linux_armv7
+build:linux-ppc64le --platforms=//:host_linux_ppc64le
+build:linux-ppc --platforms=//:host_linux_ppc
+build:linux-riscv64 --platforms=//:host_linux_riscv64
+build:linux-s390x --platforms=//:host_linux_s390x
+build:linux-loongarch64 --platforms=//:host_linux_loongarch64
+build:linux-mips32 --platforms=//:host_linux_mips32
+build:linux-mips64 --platforms=//:host_linux_mips64
+build:linux-sparc64 --platforms=//:host_linux_sparc64
+build:linux-riscv32 --platforms=//:host_linux_riscv32
+build:windows-x86_64 --platforms=//:host_windows_x86_64
+build:windows-aarch64 --platforms=//:host_windows_aarch64
+build:windows-x86_32 --platforms=//:host_windows_x86_32
+build:windows-arm --platforms=//:host_windows_arm

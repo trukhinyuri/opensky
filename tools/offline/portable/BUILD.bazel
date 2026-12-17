@@ -1,0 +1,29 @@
+load("@rules_python//python:defs.bzl", "py_test")
+load("//:ide_build/rules.bzl", "product_targets")
+
+product_targets(
+    inputs = ["@desktop_inputs//:inputs"] + glob([
+        "ide_build/**",
+        ".run/*.run.xml",
+        "BUILD.bazel",
+        "MODULE.bazel",
+        ".bazelversion",
+        ".bazelproject",
+        ".bazelrc",
+    ]),
+    components = [],
+    parent_inputs = True,
+)
+
+# Pure policy checks. No product build, credentials, subprocesses or external services.
+py_test(
+    name = "ci_receipts",
+    srcs = [
+        "@desktop_inputs//:ide_build/native_ci.py",
+        "@desktop_inputs//:ide_build/receipt_test.py",
+    ],
+    main = "@desktop_inputs//:ide_build/receipt_test.py",
+    imports = ["ide_build"],
+    legacy_create_init = 0,
+    size = "small",
+)

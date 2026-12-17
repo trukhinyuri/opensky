@@ -272,6 +272,7 @@ main {
   max-width: 100%;
 }
 #expand {
+  --energy: 0;
   width: 54px;
   height: 54px;
   border-radius: 50%;

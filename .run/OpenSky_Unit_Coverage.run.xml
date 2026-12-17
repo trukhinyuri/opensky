@@ -1,0 +1,5 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="OpenSky · Unit Coverage" type="NodeJSConfigurationType" path-to-js-file="$PROJECT_DIR$/ide_build/unit-coverage.cjs" working-dir="$PROJECT_DIR$">
+    <method v="2" />
+  </configuration>
+</component>

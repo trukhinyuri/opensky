@@ -162,6 +162,7 @@ function createAdapter(lib) {
       return names.map((_, i) => at(values, i));
     }
 
+    let outcome;
     try {
       check();
       if (!trusted()) return fail;
@@ -345,16 +346,17 @@ function createAdapter(lib) {
       dispose();
       saved = { owner, id, win: retain(win), items };
       for (const item of items) retain(item.el);
-      return {
+      outcome = {
         window: id,
         controls: items.map(({ control }) => ({ ...control })),
       };
     } catch {
-      return fail;
+      outcome = fail;
     } finally {
       if (reading && saved === previousSnapshot) dispose();
       while (owned.length) release(owned.pop());
     }
+    return outcome;
   }
   return {
     snapshot: ({ signal } = {}) => run(null, false, signal),

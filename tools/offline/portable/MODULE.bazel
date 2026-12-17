@@ -1,0 +1,7 @@
+module(name = "opensky")
+
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_python", version = "2.5.2")
+
+desktop_inputs = use_repo_rule("//:ide_build/source.bzl", "desktop_inputs")
+desktop_inputs(name = "desktop_inputs")

@@ -1,0 +1,9 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="OpenSky · Bazel · Release" type="BazelRunConfigurationType" folderName="OpenSky Bazel">
+    <bsp-state handler-provider-id="GenericRunHandlerProvider" check-visibility="true">
+      <bsp-target>@//:release</bsp-target>
+      <handler-state />
+    </bsp-state>
+    <method v="2" />
+  </configuration>
+</component>
